@@ -86,12 +86,12 @@ android {
 
 	defaultConfig {
 		// Koto: own package, installs beside KoTo Lite and upstream Kototoro.
-		applicationId 'org.skepsun.kototoro.koto'
+		applicationId 'org.skepsun.kototoro.koto2'
 		minSdk = 26
 		// Phase E: targetSdk 37. Large-screen orientation locks are skipped in
 		// ScreenOrientationHelper to match Android 17 behavior.
 		targetSdk = 37
-		versionCode = 1401
+		versionCode = 1402
 		versionName = '2.7.4'
 		manifestPlaceholders = [
 			appClassName: 'org.skepsun.kototoro.KototoroApp'
@@ -148,7 +148,12 @@ android {
 			initWith release
 			// Koto installs beside KoTo Lite: no suffix on the benchmark build.
 			buildConfigField 'boolean', 'LAN_SYNC_AVAILABLE', 'false'
-			signingConfig = signingConfigs.debug
+			// Stable private signing when CI provides the keystore; debug only for local builds.
+			if (project.hasProperty('RELEASE_STORE_FILE')) {
+				signingConfig = signingConfigs.release
+			} else {
+				signingConfig = signingConfigs.debug
+			}
 			matchingFallbacks = ['release']
 		}
 		nightly {
