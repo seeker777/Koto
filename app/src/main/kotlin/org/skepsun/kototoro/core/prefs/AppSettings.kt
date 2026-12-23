@@ -4279,25 +4279,35 @@ class AppSettings @Inject constructor(@ApplicationContext private val context: C
         get() = prefs.getString(KEY_ACTIVE_SPACE, "builtin:manga") ?: "builtin:manga"
         set(value) = prefs.edit { putString(KEY_ACTIVE_SPACE, value) }
 
+    // Koto is manga/manhwa only: Spaces are removed, so this is always off
+    // regardless of any value stored by an earlier build or the welcome flow.
     var isEntitySpaceEnabled: Boolean
-        get() = prefs.getBoolean(KEY_ENTITY_SPACE_ENABLED, true)
-        set(value) = prefs.edit { putBoolean(KEY_ENTITY_SPACE_ENABLED, value) }
+        get() = false
+        set(value) = prefs.edit { putBoolean(KEY_ENTITY_SPACE_ENABLED, false) }
 
+    // Koto is manga/manhwa only: Spaces are removed, so this is always off
+    // regardless of any value stored by an earlier build or the welcome flow.
     var isSpaceSwitcherEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SPACE_SWITCHER_ENABLED, true)
-        set(value) = prefs.edit { putBoolean(KEY_SPACE_SWITCHER_ENABLED, value) }
+        get() = false
+        set(value) = prefs.edit { putBoolean(KEY_SPACE_SWITCHER_ENABLED, false) }
 
+    // Koto is manga/manhwa only: Spaces are removed, so this is always off
+    // regardless of any value stored by an earlier build or the welcome flow.
     var isSpacePersistentNavigationEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SPACE_PERSISTENT_NAVIGATION_ENABLED, true)
-        set(value) = prefs.edit { putBoolean(KEY_SPACE_PERSISTENT_NAVIGATION_ENABLED, value) }
+        get() = false
+        set(value) = prefs.edit { putBoolean(KEY_SPACE_PERSISTENT_NAVIGATION_ENABLED, false) }
 
+    // Koto is manga/manhwa only: Spaces are removed, so this is always off
+    // regardless of any value stored by an earlier build or the welcome flow.
     var isSpaceImmersiveSwitchEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SPACE_IMMERSIVE_SWITCH_ENABLED, true)
-        set(value) = prefs.edit { putBoolean(KEY_SPACE_IMMERSIVE_SWITCH_ENABLED, value) }
+        get() = false
+        set(value) = prefs.edit { putBoolean(KEY_SPACE_IMMERSIVE_SWITCH_ENABLED, false) }
 
+    // Koto is manga/manhwa only: Spaces are removed, so this is always off
+    // regardless of any value stored by an earlier build or the welcome flow.
     var isSpaceRoutePreferencesEnabled: Boolean
-        get() = prefs.getBoolean(KEY_SPACE_ROUTE_PREFERENCES_ENABLED, true)
-        set(value) = prefs.edit { putBoolean(KEY_SPACE_ROUTE_PREFERENCES_ENABLED, value) }
+        get() = false
+        set(value) = prefs.edit { putBoolean(KEY_SPACE_ROUTE_PREFERENCES_ENABLED, false) }
 
     var spaceSwitcherPosition: SpaceSwitcherPosition
         get() = prefs.getString(KEY_SPACE_SWITCHER_POSITION, null)

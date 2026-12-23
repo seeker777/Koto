@@ -337,13 +337,7 @@ class ReaderActivity :
                         composeReaderController.toggleChapters(DETAILS_TAB_BOOKMARKS)
                     },
                     onDownload = ::onDownloadClick,
-                    onTranslate = {
-                        if (isTranslationEnabled()) {
-                            translateViewModel.toggle(viewModel.getCurrentPage())
-                        } else {
-                            openTranslationSettings()
-                        }
-                    },
+                    onTranslate = { toggleMangaTranslationExclusion() },
                     onTranslateLongClick = { false },
                     onOptions = {
                         if (!composeReaderController.closeOptions()) openMenu()
@@ -499,13 +493,7 @@ class ReaderActivity :
                     onDownload = ::onDownloadClick,
                     onRotate = ::toggleScreenOrientation,
                     onAutoScroll = { onScrollTimerClick(false) },
-                    onTranslation = {
-                        if (isTranslationEnabled()) {
-                            translateViewModel.toggle(viewModel.getCurrentPage())
-                        } else {
-                            openTranslationSettings()
-                        }
-                    },
+                    onTranslation = { toggleMangaTranslationExclusion() },
                     onRetranslatePage = { translateViewModel.retranslate(viewModel.getCurrentPage()) },
                     onRetryFailedTranslations = { translateViewModel.retranslate(viewModel.getCurrentPage()) },
                     onRetranslateChapter = {
@@ -1153,6 +1141,12 @@ class ReaderActivity :
     }
 
     override fun openMenu() {
+        composeReaderController.updateActions {
+            copy(
+                translateActive = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
+                    .isMangaExcluded(this@ReaderActivity),
+            )
+        }
         setUiIsVisible(true)
         viewModel.saveCurrentState(composeReaderController.getCurrentState())
         composeReaderController.showOptions(
@@ -1326,10 +1320,35 @@ class ReaderActivity :
     }
 
     override fun onTranslateClick() {
-        if (isTranslationEnabled()) {
-            translateViewModel.toggle(viewModel.getCurrentPage())
-        } else {
+        toggleMangaTranslationExclusion()
+    }
+
+    /**
+     * The reader's Manga translation button toggles "لا تترجم هذا المانجا" for the
+     * open title: one tap excludes it from translation, the next tap includes it
+     * again. The same state backs the switch in translation settings.
+     */
+    private fun toggleMangaTranslationExclusion() {
+        val settings = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
+        val mangaId = viewModel.getContentOrNull()?.id ?: settings.currentMangaId(this)
+        if (mangaId == 0L) {
             openTranslationSettings()
+            return
+        }
+        val excluded = !settings.isMangaExcluded(this, mangaId)
+        settings.setMangaExcluded(this, mangaId, excluded)
+        composeReaderController.updateActions { copy(translateActive = excluded) }
+        if (excluded) {
+            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.autoPaused = true
+            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.cancelAll()
+            org.skepsun.kototoro.reader.mangatranslate.TranslateStore.reset()
+            composeReaderController.showMessage("لا تترجم هذا المانجا: مفعّل", TOAST_DURATION)
+        } else {
+            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.autoPaused = false
+            composeReaderController.showMessage("لا تترجم هذا المانجا: متوقف", TOAST_DURATION)
+            if (settings.isEnabledGlobally(this)) {
+                viewModel.getCurrentPage()?.let { translateViewModel.request(it) }
+            }
         }
     }
 
