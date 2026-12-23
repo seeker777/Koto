@@ -15,10 +15,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Materialize clean Koto tree (first run only)
-        if: hashFiles('tools/bootstrap.py') != ''
-        run: python3 tools/bootstrap.py
-
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -26,10 +22,46 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: Prepare stable signing key
+        env:
+          KOTO_SIGNING_PASSPHRASE: ${{ secrets.KOTO_SIGNING_PASSPHRASE }}
+        run: |
+          set -eu
+          if [ -z "$KOTO_SIGNING_PASSPHRASE" ]; then
+            echo "::error::KOTO_SIGNING_PASSPHRASE secret is missing"
+            exit 1
+          fi
+          mkdir -p signing
+          if [ -f signing/koto.keystore.enc ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+              -in signing/koto.keystore.enc -out "$RUNNER_TEMP/koto.keystore" \
+              -pass env:KOTO_SIGNING_PASSPHRASE
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/koto.keystore" \
+              -alias koto -keyalg RSA -keysize 4096 -validity 10000 \
+              -storepass "$KOTO_SIGNING_PASSPHRASE" \
+              -keypass "$KOTO_SIGNING_PASSPHRASE" \
+              -dname "CN=Koto, O=Private, C=EG"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+              -in "$RUNNER_TEMP/koto.keystore" -out signing/koto.keystore.enc \
+              -pass env:KOTO_SIGNING_PASSPHRASE
+            git config user.name "Koto"
+            git config user.email "koto@users.noreply.github.com"
+            git add signing/koto.keystore.enc
+            git commit -m "build: add encrypted stable signing key"
+            git push origin HEAD:koto
+          fi
+
       - name: Build Koto APK
+        env:
+          KOTO_SIGNING_PASSPHRASE: ${{ secrets.KOTO_SIGNING_PASSPHRASE }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleBenchmark -PmangaOnlyArm64 --no-daemon --stacktrace
+          ./gradlew :app:assembleBenchmark -PmangaOnlyArm64 --no-daemon --stacktrace \
+            -PRELEASE_STORE_FILE="$RUNNER_TEMP/koto.keystore" \
+            -PRELEASE_STORE_PASSWORD="$KOTO_SIGNING_PASSPHRASE" \
+            -PRELEASE_KEY_ALIAS=koto \
+            -PRELEASE_KEY_PASSWORD="$KOTO_SIGNING_PASSPHRASE"
           mkdir -p dist
           APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
           echo "Built: $APK"
