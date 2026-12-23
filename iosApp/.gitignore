@@ -1,4 +1,0 @@
-/build/
-xcuserdata/
-*.xcuserstate
-!/Scripts/embed-jvm-resources.sh

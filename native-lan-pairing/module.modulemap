@@ -1,4 +1,0 @@
-module KototoroLanPakeNative {
-    header "kototoro_lan_pake.h"
-    export *
-}
