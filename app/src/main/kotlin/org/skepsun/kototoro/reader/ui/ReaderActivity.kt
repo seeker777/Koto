@@ -1143,7 +1143,7 @@ class ReaderActivity :
     override fun openMenu() {
         composeReaderController.updateActions {
             copy(
-                translateActive = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
+                translateActive = !org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
                     .isMangaExcluded(this@ReaderActivity),
             )
         }
@@ -1337,15 +1337,16 @@ class ReaderActivity :
         }
         val excluded = !settings.isMangaExcluded(this, mangaId)
         settings.setMangaExcluded(this, mangaId, excluded)
-        composeReaderController.updateActions { copy(translateActive = excluded) }
+        composeReaderController.updateActions { copy(translateActive = !excluded) }
         if (excluded) {
             org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.autoPaused = true
             org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.cancelAll()
             org.skepsun.kototoro.reader.mangatranslate.TranslateStore.reset()
-            composeReaderController.showMessage("لا تترجم هذا المانجا: مفعّل", TOAST_DURATION)
+            composeReaderController.showMessage("الترجمة: متوقفة", TOAST_DURATION)
         } else {
             org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.autoPaused = false
-            composeReaderController.showMessage("لا تترجم هذا المانجا: متوقف", TOAST_DURATION)
+            settings.setEnabledGlobally(this, true)
+            composeReaderController.showMessage("الترجمة: مفعّلة", TOAST_DURATION)
             if (settings.isEnabledGlobally(this)) {
                 viewModel.getCurrentPage()?.let { translateViewModel.request(it) }
             }

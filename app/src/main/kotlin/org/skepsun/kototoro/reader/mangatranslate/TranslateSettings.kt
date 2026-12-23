@@ -58,6 +58,9 @@ object TranslateSettings {
     private const val KEY_FONT_URI = "translate_font_uri"
     private const val KEY_CURRENT_MANGA = "translate_current_manga"
     private const val KEY_EXCLUDED_MANGA = "translate_excluded_manga"
+    // Opt-in per title: translation is OFF when a title is opened until the
+    // reader button turns it on for that title (Ahmed, 2026-12-23).
+    private const val KEY_ENABLED_MANGA = "translate_enabled_manga"
     private const val KEY_FONT = "translate_font"
     private const val KEY_SIZE = "translate_size"
     // r80: a fresh key. r72-r79 stored 1-100 under translate_size_value with a
@@ -107,13 +110,17 @@ object TranslateSettings {
     }
 
     fun isMangaExcluded(context: Context, mangaId: Long): Boolean =
-        init(context).getStringSet(KEY_EXCLUDED_MANGA, emptySet())?.contains(mangaId.toString()) == true
+        init(context).getStringSet(KEY_ENABLED_MANGA, emptySet())?.contains(mangaId.toString()) != true
 
     fun setMangaExcluded(context: Context, mangaId: Long, excluded: Boolean) {
         val prefs = init(context)
-        val current = prefs.getStringSet(KEY_EXCLUDED_MANGA, emptySet())?.toMutableSet() ?: mutableSetOf()
-        if (excluded) current.add(mangaId.toString()) else current.remove(mangaId.toString())
-        prefs.edit().putStringSet(KEY_EXCLUDED_MANGA, current).apply()
+        val current = prefs.getStringSet(KEY_ENABLED_MANGA, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (excluded) current.remove(mangaId.toString()) else current.add(mangaId.toString())
+        prefs.edit().putStringSet(KEY_ENABLED_MANGA, current).apply()
+    }
+
+    fun setEnabledGlobally(context: Context, enabled: Boolean) {
+        init(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
     }
 
     enum class Font { SYSTEM, ALMARAI, AMIRI, NOTO_NASKH, SCHEHERAZADE, USER }
