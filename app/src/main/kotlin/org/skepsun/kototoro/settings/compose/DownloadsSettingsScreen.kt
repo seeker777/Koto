@@ -107,25 +107,6 @@ fun DownloadsSettingsScreen(
                         )
                     }
                     item {
-                        SettingsTextInputPreference(
-                            title = stringResource(R.string.download_video_quality),
-                            iconRes = R.drawable.ic_content_video,
-                            value = state.preferredVideoQuality,
-                            summary = stringResource(R.string.download_video_quality_summary),
-                            placeholder = "1080p, 720p, 480p",
-                            onValueChange = onPreferredVideoQualityChange,
-                        )
-                    }
-                    item {
-                        SettingsSwitchPreference(
-                            title = stringResource(R.string.download_novel_images),
-                            iconRes = R.drawable.ic_images,
-                            checked = state.isNovelImagesEnabled,
-                            summary = stringResource(R.string.download_novel_images_summary),
-                            onCheckedChange = onNovelImagesChange,
-                        )
-                    }
-                    item {
                         SettingsChoicePreference(
                             title = stringResource(R.string.download_over_cellular),
                             iconRes = R.drawable.ic_wifi,

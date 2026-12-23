@@ -10,6 +10,7 @@ data class ChapterSelectionUiState(
     val isBookmarkRemoveAction: Boolean,
     val canTranslate: Boolean = false,
     val canCancelTranslation: Boolean = false,
+    val canClearTranslation: Boolean = false,
     val canPrepareSuperResolution: Boolean = false,
     val onClearSelection: () -> Unit,
     val onSelectAll: () -> Unit,
@@ -19,5 +20,6 @@ data class ChapterSelectionUiState(
     val onBookmark: () -> Unit,
     val onTranslate: () -> Unit = {},
     val onCancelTranslation: () -> Unit = {},
+    val onClearTranslation: () -> Unit = {},
     val onPrepareSuperResolution: () -> Unit = {},
 )

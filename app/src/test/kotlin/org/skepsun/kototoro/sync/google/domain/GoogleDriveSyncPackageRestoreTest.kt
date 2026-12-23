@@ -45,7 +45,6 @@ class GoogleDriveSyncPackageRestoreTest {
         aniyomiExtensionManager = mockk(),
         ireaderExtensionManager = mockk(),
         tsundokuExtensionManager = mockk(),
-        cloudstreamRuntimeManager = mockk(),
         settingsStore = mockk(),
         sourceStateModifiedStore = mockk(),
     )

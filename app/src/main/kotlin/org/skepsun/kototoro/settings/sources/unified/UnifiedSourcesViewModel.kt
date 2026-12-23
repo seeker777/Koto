@@ -84,7 +84,6 @@ import org.skepsun.kototoro.parsers.model.ContentSource
 import org.skepsun.kototoro.parsers.model.ContentListFilter
 import org.skepsun.kototoro.parsers.util.runCatchingCancellable
 import org.skepsun.kototoro.ireader.IReaderExtensionManager
-import org.skepsun.kototoro.sync.google.domain.ExtensionRemovalLog
 import org.skepsun.kototoro.tsundoku.TsundokuExtensionManager
 import org.skepsun.kototoro.settings.sources.extensions.ExtensionBatchUpdateStateMachine
 import org.skepsun.kototoro.settings.sources.extensions.isNewerThanInstalled
@@ -210,7 +209,6 @@ class UnifiedSourcesViewModel @Inject constructor(
     private val aniyomiExtensionManager: AniyomiExtensionManager,
     private val ireaderExtensionManager: IReaderExtensionManager,
     private val tsundokuExtensionManager: TsundokuExtensionManager,
-    private val cloudstreamRuntimeManager: org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager,
     private val database: org.skepsun.kototoro.core.db.MangaDatabase,
     private val mirrorRepository: org.skepsun.kototoro.core.github.GitHubMirrorCatalogRepository,
     private val savedStateHandle: SavedStateHandle,
@@ -1442,7 +1440,6 @@ class UnifiedSourcesViewModel @Inject constructor(
                 .remove("${packageName}:repo")
                 .remove("${packageName}:repoName")
                 .apply()
-            ExtensionRemovalLog.record(appContext, "jar", packageName)
             GlobalExtensionManager.initialize(appContext)
             packageRemovalCleanup.afterPackageRemoved(packageName, packageSourceNames)
             return PackageRemovalResult(removedDirectly = true)
@@ -1465,8 +1462,6 @@ class UnifiedSourcesViewModel @Inject constructor(
                 .remove("${packageName}:archive")
                 .remove("${packageName}:icon")
                 .apply()
-            ExtensionRemovalLog.record(appContext, "cloudstream", packageName)
-            cloudstreamRuntimeManager.initialize()
             packageRemovalCleanup.afterPackageRemoved(packageName, packageSourceNames)
             return PackageRemovalResult(removedDirectly = true)
         }
@@ -1480,7 +1475,6 @@ class UnifiedSourcesViewModel @Inject constructor(
             packageName = packageName,
         )
         if (deletedLocal) {
-            ExtensionRemovalLog.record(appContext, checkNotNull(ecosystem), packageName)
         }
         if (item.installLocation == UnifiedSourcePackageInstallLocation.LOCAL_APK && deletedLocal) {
             packageRemovalCleanup.afterPackageRemoved(packageName, packageSourceNames)

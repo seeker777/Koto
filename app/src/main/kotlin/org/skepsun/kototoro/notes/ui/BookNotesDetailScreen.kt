@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.bookmarks.domain.extractNovelBookmarkPreview
 import org.skepsun.kototoro.core.model.getContentType
 import org.skepsun.kototoro.core.ui.adaptive.TvTextButton
 import org.skepsun.kototoro.core.ui.adaptive.tvIconButtonRing
@@ -77,9 +76,6 @@ import org.skepsun.kototoro.notes.domain.NoteType
 import org.skepsun.kototoro.parsers.model.Content
 import org.skepsun.kototoro.parsers.model.ContentPage
 import org.skepsun.kototoro.parsers.model.ContentType
-import org.skepsun.kototoro.reader.novel.annotation.NovelMarkingColor
-import org.skepsun.kototoro.reader.novel.compose.NovelExcerptData
-import org.skepsun.kototoro.reader.novel.compose.NovelExcerptSheet
 
 @Composable
 fun BookNotesDetailScreen(
@@ -99,7 +95,7 @@ fun BookNotesDetailScreen(
 
     var searchBarVisible by remember { mutableStateOf(false) }
     var filterMenuExpanded by remember { mutableStateOf(false) }
-    var activeExcerptData by remember { mutableStateOf<NovelExcerptData?>(null) }
+    var activeExcerptData by remember { mutableStateOf<NoteExcerptData?>(null) }
     var exportSheetVisible by remember { mutableStateOf(false) }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
@@ -357,7 +353,7 @@ fun BookNotesDetailScreen(
                                         "$it\n${context.getString(R.string.book_notes_quote_prefix, item.text)}"
                                     } ?: item.text
                                     is BookNoteItem.BookmarkEntry -> {
-                                        val preview = extractNovelBookmarkPreview(item.imageUrl)
+                                        val preview = ""
                                         if (preview.isNotBlank()) {
                                             "${context.getString(R.string.book_notes_bookmark_position, item.chapterTitle, item.page + 1)}\n$preview"
                                         } else {
@@ -374,7 +370,7 @@ fun BookNotesDetailScreen(
                                         item.page + 1,
                                     )
                                     is BookNoteItem.VideoNote -> {
-                                        val time = org.skepsun.kototoro.video.ui.compose.formatPlaybackTime(item.positionMs)
+                                        val time = formatNoteTimestamp(item.positionMs)
                                         val quote = item.quoteText?.let { "\n${context.getString(R.string.book_notes_quote_prefix, it)}" }.orEmpty()
                                         val note = item.note?.let { "$it\n" }.orEmpty()
                                         "${note}${item.chapterTitle} $time$quote"
@@ -394,7 +390,7 @@ fun BookNotesDetailScreen(
 
     // Excerpt Sheet
     activeExcerptData?.let { data ->
-        NovelExcerptSheet(
+        NoteExcerptSheet(
             data = data,
             onDismiss = { activeExcerptData = null },
         )
@@ -595,7 +591,7 @@ internal fun BookNoteCard(
                     .background(
                         when (item) {
                             is BookNoteItem.NovelHighlight -> {
-                                val markingColor = NovelMarkingColor.fromId(item.color)
+                                val markingColor = noteMarkingColor(item.color)
                                 markingColor.lineColor.copy(alpha = 0.18f)
                             }
                             is BookNoteItem.BookmarkEntry -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)
@@ -607,7 +603,7 @@ internal fun BookNoteCard(
             ) {
                 when (item) {
                     is BookNoteItem.NovelHighlight -> {
-                        val markingColor = NovelMarkingColor.fromId(item.color)
+                        val markingColor = noteMarkingColor(item.color)
                         if (item.note.isNullOrBlank()) {
                             Text(
                                 text = "A",
@@ -701,7 +697,7 @@ internal fun BookNoteCard(
 
                         if (isNovel) {
                             val previewText = remember(item.imageUrl) {
-                                extractNovelBookmarkPreview(item.imageUrl)
+                                ""
                             }
                             if (previewText.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -822,7 +818,7 @@ internal fun BookNoteCard(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                         }
-                        val formattedTime = org.skepsun.kototoro.video.ui.compose.formatPlaybackTime(item.positionMs)
+                        val formattedTime = formatNoteTimestamp(item.positionMs)
                         Text(
                             text = "${item.chapterTitle} · $formattedTime",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
@@ -982,11 +978,11 @@ internal fun BookNotesExportBottomSheet(
 
 internal fun canMakeExcerpt(item: BookNoteItem): Boolean = true
 
-internal fun createExcerptData(item: BookNoteItem, manga: Content?): NovelExcerptData? {
+internal fun createExcerptData(item: BookNoteItem, manga: Content?): NoteExcerptData? {
     val bookTitle = manga?.title.orEmpty()
     val author = manga?.authors?.firstOrNull().orEmpty()
     return when (item) {
-        is BookNoteItem.NovelHighlight -> NovelExcerptData(
+        is BookNoteItem.NovelHighlight -> NoteExcerptData(
             selectedText = item.text,
             bookTitle = bookTitle,
             chapterTitle = item.chapterTitle,
@@ -994,12 +990,12 @@ internal fun createExcerptData(item: BookNoteItem, manga: Content?): NovelExcerp
             note = item.note,
         )
         is BookNoteItem.BookmarkEntry -> {
-            val preview = extractNovelBookmarkPreview(item.imageUrl)
+            val preview = ""
             val contentType = manga?.source?.contentType
             val isNovel = contentType == ContentType.NOVEL || contentType == ContentType.HENTAI_NOVEL ||
                 preview.isNotBlank() || (item.imageUrl?.startsWith("kototoro://novel-page-content") == true)
             if (isNovel) {
-                NovelExcerptData(
+                NoteExcerptData(
                     selectedText = preview,
                     bookTitle = bookTitle,
                     chapterTitle = "${item.chapterTitle} · P${item.page + 1}",
@@ -1009,7 +1005,7 @@ internal fun createExcerptData(item: BookNoteItem, manga: Content?): NovelExcerp
                 )
             } else {
                 val imageUri = item.localSnapshotUri ?: item.imageUrl
-                NovelExcerptData(
+                NoteExcerptData(
                     selectedText = "",
                     bookTitle = bookTitle,
                     chapterTitle = "${item.chapterTitle} · P${item.page + 1}",
@@ -1020,10 +1016,10 @@ internal fun createExcerptData(item: BookNoteItem, manga: Content?): NovelExcerp
             }
         }
         is BookNoteItem.VideoNote -> {
-            val formattedTime = org.skepsun.kototoro.video.ui.compose.formatPlaybackTime(item.positionMs)
+            val formattedTime = formatNoteTimestamp(item.positionMs)
             val hasQuote = !item.quoteText.isNullOrBlank()
             val text = if (hasQuote) item.quoteText.orEmpty() else ""
-            NovelExcerptData(
+            NoteExcerptData(
                 selectedText = text,
                 bookTitle = bookTitle,
                 chapterTitle = "${item.chapterTitle} · $formattedTime",
@@ -1033,7 +1029,7 @@ internal fun createExcerptData(item: BookNoteItem, manga: Content?): NovelExcerp
             )
         }
         is BookNoteItem.MangaCropNote -> {
-            NovelExcerptData(
+            NoteExcerptData(
                 selectedText = item.note.orEmpty(),
                 bookTitle = bookTitle,
                 chapterTitle = "${item.chapterTitle} · P${item.page + 1}",

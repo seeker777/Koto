@@ -4506,7 +4506,7 @@
     <string name="suggestion_source_picker_reset_filters">Filtreleri sıfırla</string>
     <string name="suggestion_source_picker_clear_selection">Seçimi temizle</string>
     <string name="suggestion_source_picker_filter_value">%1$s · %2$s</string>
-    <string name="app_name" translatable="false">Kototoro</string>
+    <string name="app_name" translatable="false">Koto</string>
     <string name="about_author" translatable="false">by skepsun</string>
     <string name="video_aspect_ratio_16_9">16:9</string>
     <string name="video_aspect_ratio_4_3">4:3</string>

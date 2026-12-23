@@ -15,8 +15,6 @@ import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamPluginCompatibility
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamPluginCompatibilityChecker
 import org.skepsun.kototoro.core.exceptions.IncompatiblePluginException
 import org.skepsun.kototoro.core.exceptions.MissingPluginHostClassesException
 import org.skepsun.kototoro.core.github.GitHubMirrorCatalogRepository
@@ -40,7 +38,6 @@ class ExtensionInstallService @Inject constructor(
     @ContentHttpClient private val httpClient: OkHttpClient,
     private val settings: AppSettings,
     private val mirrorRepository: GitHubMirrorCatalogRepository,
-    private val cloudstreamRuntimeManager: org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager,
     private val systemPackageInstaller: SystemPackageInstaller,
     private val sourceOriginsDao: org.skepsun.kototoro.core.db.dao.SourceOriginsDao,
 ) {
@@ -162,46 +159,12 @@ class ExtensionInstallService @Inject constructor(
         }
 
         if (extension.type == ExternalExtensionType.CLOUDSTREAM) {
-            val compatibility = CloudstreamPluginCompatibilityChecker.inspect(outputFile, context.classLoader)
-            val incompatibility = compatibility as? CloudstreamPluginCompatibility.Incompatible
-            if (incompatibility != null && !incompatibility.isLinkageGap) {
-                outputFile.delete()
-                throw IncompatiblePluginException(
-                    name = extension.name,
-                    cause = IllegalStateException(incompatibility.reason),
-                )
-            }
-            // A plugin linking against host API Kototoro lacks still loads on Android, as in Cloudstream; only its
-            // load decides. Should it fail, the missing classes are the likelier explanation than its stack trace.
-            try {
-                cloudstreamRuntimeManager.installPlugin(outputFile, extension.archiveName, extension.pkgName)
-            } catch (error: Throwable) {
-                val missingClasses = incompatibility?.missingHostClasses.orEmpty()
-                when {
-                    error is CancellationException -> throw error
-                    missingClasses.isNotEmpty() -> throw MissingPluginHostClassesException(
-                        pluginName = extension.name,
-                        hostName = "Cloudstream",
-                        missingClassNames = missingClasses,
-                    ).apply { initCause(error) }
-                    // A plugin's load can end in a LinkageError; report it as an incompatible plugin, not a crash.
-                    error is LinkageError -> throw IncompatiblePluginException(name = extension.name, cause = error)
-                    else -> throw error
-                }
-            } finally {
-                outputFile.delete()
-            }
-            context.getSharedPreferences("cloudstream_plugin_versions", Context.MODE_PRIVATE)
-                .edit()
-                .putLong(extension.pkgName, extension.versionCode)
-                .putString("${extension.pkgName}:name", extension.name)
-                .putString("${extension.pkgName}:lang", extension.lang)
-                .putString("${extension.pkgName}:repo", extension.repoUrl)
-                .putString("${extension.pkgName}:repoName", extension.repoName)
-                .putString("${extension.pkgName}:archive", extension.archiveName)
-                .putString("${extension.pkgName}:icon", extension.iconUrl)
-                .apply()
-            return ExtensionInstallResult.Completed
+            // The Cloudstream runtime is not part of this build.
+            outputFile.delete()
+            throw IncompatiblePluginException(
+                name = extension.name,
+                cause = IllegalStateException("Cloudstream plugins are not supported in this build"),
+            )
         }
 
         val ecosystem = extension.type.toLocalApkEcosystem()

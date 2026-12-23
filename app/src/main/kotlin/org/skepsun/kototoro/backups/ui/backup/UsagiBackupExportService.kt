@@ -106,7 +106,7 @@ class UsagiBackupExportService : BaseBackupRestoreService() {
                     getString(R.string.fraction_pattern, progress.progress, progress.total)
                 },
             )
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .addAction(
@@ -145,7 +145,7 @@ class UsagiBackupExportService : BaseBackupRestoreService() {
             .setDefaults(0)
             .setSilent(true)
             .setAutoCancel(true)
-            .setSmallIcon(R.drawable.ic_stat_done)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setContentIntent(
                 PendingIntentCompat.getActivity(
                     applicationContext,

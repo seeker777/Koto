@@ -115,7 +115,7 @@ class ExternalBackupImportService : BaseBackupRestoreService() {
             .setDefaults(0)
             .setSilent(true)
             .setOngoing(true)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .addAction(
@@ -205,7 +205,7 @@ class ExternalBackupImportService : BaseBackupRestoreService() {
                     else -> externalImportDuplicatesText(duplicateKeys.size)
                 },
             )
-            .setSmallIcon(R.drawable.ic_stat_done)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setDefaults(0)
             .setSilent(true)

@@ -190,7 +190,7 @@ private fun AboutBanner() {
                 modifier = Modifier
                     .size(64.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(androidx.compose.ui.graphics.Color.White),
                 contentAlignment = Alignment.Center,
             ) {
                 if (appIcon != null) {

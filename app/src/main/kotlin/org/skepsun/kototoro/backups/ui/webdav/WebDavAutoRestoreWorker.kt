@@ -58,7 +58,7 @@ class WebDavAutoRestoreWorker @AssistedInject constructor(
             .setOngoing(true)
             .setSilent(true)
             .setProgress(0, 0, true)
-            .setSmallIcon(R.drawable.ic_backup_restore)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

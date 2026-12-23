@@ -26,7 +26,6 @@ kotlin {
 				api libs.ktor.client.core
 				implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:${libs.versions.serialization.get()}"
 				// Nostr: BIP-340 signatures, event ids and key generation for the community features.
-				implementation libs.secp256k1.kmp
 				implementation libs.kotlincrypto.sha2
 				implementation libs.kotlincrypto.random
 			}
@@ -44,12 +43,10 @@ kotlin {
 		// secp256k1-kmp's JVM API loads its native code from a separate artifact per platform.
 		getByName('androidMain') {
 			dependencies {
-				implementation libs.secp256k1.kmp.jni.android
 			}
 		}
 		getByName('jvmMain') {
 			dependencies {
-				implementation libs.secp256k1.kmp.jni.jvm
 			}
 		}
 		getByName('jvmTest') {

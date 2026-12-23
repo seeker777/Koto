@@ -29,8 +29,6 @@ import org.acra.config.dialog
 import org.acra.data.StringFormat
 import kotlinx.coroutines.withContext
 import org.acra.ktx.initAcra
-import org.conscrypt.Conscrypt
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamPluginGuard
 import org.skepsun.kototoro.BuildConfig
 import org.skepsun.kototoro.R
 import com.github.tvbox.osc.base.App
@@ -86,18 +84,9 @@ open class BaseApp : App(), Configuration.Provider, SingletonImageLoader.Factory
         // The shared tag rules can match titles before any settings screen is opened; install Android's Hant labels now.
         installTraditionalLabels()
         // Install settings edit listeners before activities can change preferences, including offline.
-        entryPoint.settingsSyncStore()
         entryPoint.settings().reconcileAfterAppUpgrade(BuildConfig.VERSION_CODE)
         AppCompatDelegate.setDefaultNightMode(entryPoint.settings().theme)
         bindBackdropQuality(entryPoint.settings())
-        // TLS 1.3 support for Android < 10
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            try {
-                Security.insertProviderAt(Conscrypt.newProvider(), 1)
-            } catch (e: Throwable) {
-                // Ignore
-            }
-        }
         setupActivityLifecycleCallbacks()
         processLifecycleScope.launch {
             runCatching {
@@ -133,26 +122,17 @@ open class BaseApp : App(), Configuration.Provider, SingletonImageLoader.Factory
             } catch (e: Throwable) {
                 e.printStackTrace()
             }
-            try {
-                entryPoint.aniyomiExtensionManager().initialize()
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-            try {
-                entryPoint.ireaderExtensionManager().initialize()
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
-            try {
-                entryPoint.tsundokuExtensionManager().initialize()
-            } catch (e: Throwable) {
-                e.printStackTrace()
-            }
+            // Koto is manga-only: the Aniyomi (anime), iReader and Tsundoku
+            // (novel) managers are not initialized at startup. Each initialize()
+            // rescans every installed package and registers a package-change
+            // receiver that rescans on any app install; three of those scans
+            // competed with the Mihon scan the reader actually waits for.
+            // Their sources cannot be opened in this build (no video player or
+            // novel reader, browse tabs are manga-only), and the extension
+            // management screens still load them on demand via loadExtensions().
         }
         processLifecycleScope.launch(Dispatchers.IO) {
             try {
-                BaseAppHolder.setCloudstreamRuntimeManager(entryPoint.cloudstreamRuntimeManager())
-                entryPoint.cloudstreamRuntimeManager().initialize()
             } catch (e: Throwable) {
                 e.printStackTrace()
             }
@@ -162,17 +142,6 @@ open class BaseApp : App(), Configuration.Provider, SingletonImageLoader.Factory
                 e.printStackTrace()
             }
         }
-    }
-
-    // Cloudstream plugins restart the app through `applicationContext.startActivity`; see CloudstreamPluginGuard.
-    override fun startActivity(intent: Intent?) {
-        CloudstreamPluginGuard.checkRestart(this, intent)
-        super.startActivity(intent)
-    }
-
-    override fun startActivity(intent: Intent?, options: Bundle?) {
-        CloudstreamPluginGuard.checkRestart(this, intent)
-        super.startActivity(intent, options)
     }
 
     override fun attachBaseContext(base: Context) {
@@ -239,9 +208,6 @@ open class BaseApp : App(), Configuration.Provider, SingletonImageLoader.Factory
         fun database(): Provider<MangaDatabase>
         fun settings(): AppSettings
 
-        fun settingsSyncStore(): org.skepsun.kototoro.sync.google.domain.SettingsSyncStore
-
-        fun sourceStateModifiedStore(): org.skepsun.kototoro.sync.google.domain.SourceStateModifiedStore
         fun workerFactory(): HiltWorkerFactory
         fun appValidator(): AppValidator
         fun workScheduleManager(): WorkScheduleManager
@@ -257,7 +223,6 @@ open class BaseApp : App(), Configuration.Provider, SingletonImageLoader.Factory
         fun cloudflareSolveCoordinator(): org.skepsun.kototoro.core.network.webview.CloudflareSolveCoordinator
         fun webViewClearanceSolver(): org.skepsun.kototoro.core.network.webview.WebViewClearanceSolver
         fun proxyProvider(): org.skepsun.kototoro.core.network.proxy.ProxyProvider
-        fun cloudstreamRuntimeManager(): org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager
         fun jsonSourceManager(): org.skepsun.kototoro.core.jsonsource.JsonSourceManager
         fun externalExtensionRepoRepository(): org.skepsun.kototoro.extensions.repo.ExternalExtensionRepoRepository
         fun extensionInstallService(): org.skepsun.kototoro.extensions.install.ExtensionInstallService

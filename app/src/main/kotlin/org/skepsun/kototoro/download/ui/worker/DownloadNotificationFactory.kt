@@ -135,7 +135,7 @@ class DownloadNotificationFactory @AssistedInject constructor(
             builder.setContentText(context.getString(R.string.manga_downloading_))
         }
         builder.setProgress(1, 0, true)
-        builder.setSmallIcon(android.R.drawable.stat_sys_download)
+        builder.setSmallIcon(R.drawable.koto_ic_stat)
         builder.setContentIntent(queueIntent)
         builder.setStyle(null)
         builder.setLargeIcon(if (titleContent != null) getCover(titleContent)?.toBitmap() else null)
@@ -170,7 +170,7 @@ class DownloadNotificationFactory @AssistedInject constructor(
                     ),
                 )
                 builder.setAutoCancel(true)
-                builder.setSmallIcon(android.R.drawable.stat_sys_download_done)
+                builder.setSmallIcon(R.drawable.koto_ic_stat)
                 builder.setCategory(null)
                 builder.setStyle(null)
                 builder.setOngoing(false)
@@ -185,7 +185,7 @@ class DownloadNotificationFactory @AssistedInject constructor(
                 builder.setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 builder.setStyle(null)
                 builder.setOngoing(true)
-                builder.setSmallIcon(R.drawable.ic_stat_paused)
+                builder.setSmallIcon(R.drawable.koto_ic_stat)
                 builder.addAction(actionCancel)
             }
 
@@ -214,7 +214,7 @@ class DownloadNotificationFactory @AssistedInject constructor(
                 builder.setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 builder.setStyle(null)
                 builder.setOngoing(true)
-                builder.setSmallIcon(R.drawable.ic_stat_paused)
+                builder.setSmallIcon(R.drawable.koto_ic_stat)
                 builder.addAction(actionCancel)
                 if (state.errorMessage != null) {
                     builder.addAction(actionRetry)
@@ -226,7 +226,7 @@ class DownloadNotificationFactory @AssistedInject constructor(
 
             state.error != null -> { // error, final state
                 builder.setProgress(0, 0, false)
-                builder.setSmallIcon(android.R.drawable.stat_notify_error)
+                builder.setSmallIcon(R.drawable.koto_ic_stat)
                 builder.setSubText(context.getString(R.string.error))
                 builder.setContentText(state.errorMessage)
                 builder.setAutoCancel(true)

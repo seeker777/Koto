@@ -905,10 +905,7 @@ class AppSettings @Inject constructor(@ApplicationContext private val context: C
         set(value) = prefs.edit { putBoolean(KEY_BOOKMARKS_EXCLUDE_NSFW, value) }
 
     var appLocales: LocaleListCompat
-        get() {
-            val raw = prefs.getString(KEY_APP_LOCALE, null)
-            return LocaleListCompat.forLanguageTags(raw)
-        }
+        get() = LocaleListCompat.forLanguageTags("en")
         set(value) {
             prefs.edit {
                 putString(KEY_APP_LOCALE, value.toLanguageTags())
@@ -1685,7 +1682,7 @@ class AppSettings @Inject constructor(@ApplicationContext private val context: C
         set(value) = prefs.edit { putString(KEY_DOWNLOADS_VIDEO_QUALITY, value) }
 
     var isDownloadNovelImagesEnabled: Boolean
-        get() = prefs.getBoolean(KEY_DOWNLOADS_NOVEL_IMAGES, true)
+        get() = true // pinned: setting removed, illustrations keep downloading
         set(value) = prefs.edit { putBoolean(KEY_DOWNLOADS_NOVEL_IMAGES, value) }
 
     @get:FloatRange(0.0, 1.0)
@@ -2024,10 +2021,6 @@ class AppSettings @Inject constructor(@ApplicationContext private val context: C
     var isEmptySourcesHiddenInExplore: Boolean
         get() = prefs.getBoolean(KEY_EXPLORE_HIDE_EMPTY_SOURCES, false)
         set(value) = prefs.edit { putBoolean(KEY_EXPLORE_HIDE_EMPTY_SOURCES, value) }
-
-    var explorePage: ExplorePage
-        get() = prefs.getEnumValue(KEY_EXPLORE_PAGE, ExplorePage.SOURCES)
-        set(value) = prefs.edit { putEnumValue(KEY_EXPLORE_PAGE, value) }
 
     var activeTvBoxRepositoryId: String?
         get() = prefs.getString(KEY_ACTIVE_TVBOX_REPOSITORY, null)
@@ -2747,18 +2740,18 @@ class AppSettings @Inject constructor(@ApplicationContext private val context: C
     var readerSuperResolutionOutputQuality: Int
         get() = prefs.getInt(
             KEY_READER_SUPER_RESOLUTION_OUTPUT_QUALITY,
-            org.skepsun.kototoro.reader.domain.ReaderSuperResolutionManager.DEFAULT_OUTPUT_QUALITY,
+            92,
         ).coerceIn(
-            org.skepsun.kototoro.reader.domain.ReaderSuperResolutionManager.MIN_OUTPUT_QUALITY,
-            org.skepsun.kototoro.reader.domain.ReaderSuperResolutionManager.MAX_OUTPUT_QUALITY,
+            70,
+            100,
         )
         set(value) {
             prefs.edit {
                 putInt(
                     KEY_READER_SUPER_RESOLUTION_OUTPUT_QUALITY,
                     value.coerceIn(
-                        org.skepsun.kototoro.reader.domain.ReaderSuperResolutionManager.MIN_OUTPUT_QUALITY,
-                        org.skepsun.kototoro.reader.domain.ReaderSuperResolutionManager.MAX_OUTPUT_QUALITY,
+                        70,
+                        100,
                     ),
                 )
             }
@@ -3508,7 +3501,6 @@ class AppSettings @Inject constructor(@ApplicationContext private val context: C
         const val EXPLORE_SOURCE_ROWS_DEFAULT = 2
         const val KEY_CUSTOM_GLASS_PRESETS = "custom_glass_presets"
         const val KEY_EXPLORE_HIDE_EMPTY_SOURCES = "explore_hide_empty_sources"
-        const val KEY_EXPLORE_PAGE = "explore_page"
         const val KEY_DISCOVERY_FEED_ROWS = "discovery_feed_rows"
         const val KEY_DISCOVERY_FEED_HIDE_IN_LIBRARY = "discovery_feed_hide_in_library"
         const val KEY_ACTIVE_TVBOX_REPOSITORY = "active_tvbox_repository"

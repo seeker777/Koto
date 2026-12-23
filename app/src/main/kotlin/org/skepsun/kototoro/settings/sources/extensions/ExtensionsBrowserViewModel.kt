@@ -49,7 +49,6 @@ class ExtensionsBrowserViewModel @Inject constructor(
     private val mihonExtensionManager: MihonExtensionManager,
     private val aniyomiExtensionManager: AniyomiExtensionManager,
     private val ireaderExtensionManager: org.skepsun.kototoro.ireader.IReaderExtensionManager,
-    private val cloudstreamRuntimeManager: org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager,
     private val packageRemovalCleanup: org.skepsun.kototoro.extensions.install.PackageRemovalCleanup,
     private val catalogRepository: org.skepsun.kototoro.settings.sources.unified.UnifiedSourceCatalogRepository,
     private val tsundokuExtensionManager: org.skepsun.kototoro.tsundoku.TsundokuExtensionManager,
@@ -354,9 +353,7 @@ class ExtensionsBrowserViewModel @Inject constructor(
             .remove("${item.pkgName}:archive")
             .remove("${item.pkgName}:icon")
             .apply()
-        val csSourceNames = cloudstreamRuntimeManager.sources.value
-            .filter { it.pluginPackageName == item.pkgName }.map { it.name }
-        cloudstreamRuntimeManager.initialize()
+        val csSourceNames = emptyList<String>()
         packageRemovalCleanup.afterPackageRemoved(item.pkgName, csSourceNames)
     }
 

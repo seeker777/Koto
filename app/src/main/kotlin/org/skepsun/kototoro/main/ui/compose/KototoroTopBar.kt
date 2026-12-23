@@ -519,19 +519,6 @@ fun KototoroTopBar(
                             onSourceSettingsClick()
                         },
                     )
-                    CompactDropdownMenuItem(
-                        text = { CompactDropdownMenuText(stringResource(R.string.tracking_accounts)) },
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_user),
-                                contentDescription = null,
-                            )
-                        },
-                        onClick = {
-                            isMoreMenuExpanded = false
-                            onTrackingAccountsClick()
-                        },
-                    )
                     CompactDropdownMenuDivider()
                 }
                 contextualMenuActions.forEach { action ->

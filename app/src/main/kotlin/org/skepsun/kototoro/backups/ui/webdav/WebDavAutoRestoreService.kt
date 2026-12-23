@@ -50,7 +50,7 @@ class WebDavAutoRestoreService : Service() {
         val notification = NotificationCompat.Builder(this, BaseBackupRestoreService.CHANNEL_ID)
             .setContentTitle(getString(R.string.webdav_auto_restore))
             .setContentText(getString(R.string.checking_for_backups))
-            .setSmallIcon(R.drawable.ic_backup_restore)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setOngoing(true)
             .setSilent(true)
             .build()

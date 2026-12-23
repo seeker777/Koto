@@ -143,7 +143,7 @@ class AppUpdateRepository @Inject constructor(
 
     @Suppress("KotlinConstantConditions")
     suspend fun isUpdateSupported(): Boolean {
-        return BuildConfig.BUILD_TYPE != BUILD_TYPE_RELEASE || appValidator.isOriginalApp.getOrNull() == true
+        return false
     }
 
     private fun repositoryFor(source: AppUpdateSource): String = when (source) {

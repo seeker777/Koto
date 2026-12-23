@@ -17,7 +17,6 @@ import org.skepsun.kototoro.core.util.ext.printStackTraceDebug
 import org.skepsun.kototoro.local.data.LocalMangaRepository
 import org.skepsun.kototoro.local.data.LocalStorageManager
 import org.skepsun.kototoro.local.data.input.LocalContentParser
-import org.skepsun.kototoro.local.novel.LocalNovelRepository
 import org.skepsun.kototoro.local.domain.model.LocalContent
 import org.skepsun.kototoro.parsers.util.runCatchingCancellable
 import java.io.File
@@ -31,7 +30,6 @@ class LocalContentIndex @Inject constructor(
     private val db: MangaDatabase,
     @ApplicationContext context: Context,
     private val localContentRepositoryProvider: Provider<LocalMangaRepository>,
-    private val localNovelRepositoryProvider: Provider<LocalNovelRepository>,
     private val storageManager: LocalStorageManager,
 ) : FlowCollector<LocalContent?> {
 
@@ -78,10 +76,6 @@ private suspend fun updateIndex(rootKeys: Set<String>) {
     localContentRepositoryProvider.get()
         .getRawListAsFlow()
         .collect { index(it) }
-    // novels
-    localNovelRepositoryProvider.get()
-        .getAllLocalNovels()
-        .forEach { index(it) }
     db.withTransaction {
         for (row in dao.findAllPaths()) {
             if (row.mangaId !in indexed) {
@@ -128,20 +122,15 @@ private suspend fun updateIndex(rootKeys: Set<String>) {
             val uri = path.toUri()
             if (uri.scheme == null) {
                 val dir = File(path)
-                val novel = localNovelRepositoryProvider.get().getLocalNovel(dir, withDetails)
-                if (novel != null) return@runCatchingCancellable novel
                 LocalContentParser(dir).getContent(withDetails)
             } else {
                 // A downloaded folder keeps the remote url in its manga, so the indexed path is the location.
-                (localContentRepositoryProvider.get().getLinkedVideoDirectoryContent(uri, withDetails)
-                    ?: LocalContentParser(uri).getContent(withDetails)).copy(storageUri = uri)
+                LocalContentParser(uri).getContent(withDetails).copy(storageUri = uri)
             }
         }.onFailure {
             it.printStackTraceDebug()
-        }.getOrNull()?.let { content ->
-            if (content.manga.id == mangaId) content else content.copy(manga = content.manga.copy(id = mangaId))
-        }
-    }
+        }.getOrNull()
+}
 
     suspend operator fun contains(mangaId: Long): Boolean {
         return db.getLocalContentIndexDao().findPath(mangaId) != null

@@ -285,6 +285,8 @@ object BackupPayloadGuard {
     private const val MAX_INDEX_BYTES = 1L shl 20
     private const val MAX_SECTION_BYTES = 128L shl 20
     private val KOTOTORO_APPLICATION_IDS = setOf(
+        "org.skepsun.kototoro.koto",
+        "org.skepsun.kototoro.koto.debug",
         "org.skepsun.kototoro",
         "org.skepsun.kototoro.debug",
         "org.skepsun.kototoro.nightly",

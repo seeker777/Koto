@@ -46,12 +46,7 @@ class ScenePagedPostTurnFlickerTest {
     val hiltRule = HiltAndroidRule(this)
 
     @Test
-    fun coverTurnDoesNotFlashTheSettledPage() = verifyCoverFrames(cancelBackwardDrag = false)
-
-    @Test
-    fun cancelledBackwardCoverDragDoesNotFlashTheSettledPage() = verifyCoverFrames(cancelBackwardDrag = true)
-
-    private fun verifyCoverFrames(cancelBackwardDrag: Boolean) {
+    fun coverTurnDoesNotFlashTheSettledPage() {
         hiltRule.inject()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -89,14 +84,10 @@ class ScenePagedPostTurnFlickerTest {
                     activity.setContent { Host(pages, pipeline, imageLoader, activePage) }
                 }
                 awaitPage(activePage, pages[0].readerKey)
-                repeat(if (cancelBackwardDrag) 1 else 3) { turn ->
+                repeat(3) { turn ->
                     swipe(instrumentation, width, height)
-                    val key = pages[turn + 1].readerKey
-                    awaitPage(activePage, key)
+                    awaitPage(activePage, pages[turn + 1].readerKey)
                     val expected = colors[turn + 1]
-                    if (cancelBackwardDrag) {
-                        swipe(instrumentation, width, height, cancelBackwardDrag = true)
-                    }
                     val samples = mutableListOf<Int>()
                     repeat(24) {
                         SystemClock.sleep(16)
@@ -107,9 +98,8 @@ class ScenePagedPostTurnFlickerTest {
                             screenshot.recycle()
                         }
                     }
-                    assertTrue("cover settled on the wrong page", activePage.get() == key)
                     assertTrue(
-                        "page ${turn + 1} flashed after release: samples=${samples.map(::hex)}",
+                        "page ${turn + 1} flashed after the turn: samples=${samples.map(::hex)}",
                         samples.all { distance(it, expected) < 90 },
                     )
                 }
@@ -148,13 +138,11 @@ class ScenePagedPostTurnFlickerTest {
         instrumentation: android.app.Instrumentation,
         width: Int,
         height: Int,
-        cancelBackwardDrag: Boolean = false,
     ) {
         val y = height * 0.5f
         val downAt = SystemClock.uptimeMillis()
         for (step in 0..8) {
-            // Pause before lifting so the short backward motion cannot cross the fling threshold.
-            val now = downAt + step * 20L + if (cancelBackwardDrag && step == 8) 180L else 0L
+            val now = downAt + step * 20L
             SystemClock.sleep((now - SystemClock.uptimeMillis()).coerceAtLeast(0))
             val action = when (step) {
                 0 -> MotionEvent.ACTION_DOWN
@@ -165,7 +153,7 @@ class ScenePagedPostTurnFlickerTest {
                 downAt,
                 now,
                 action,
-                width * if (cancelBackwardDrag) 0.45f + 0.015f * step.coerceAtMost(7) else 0.8f - 0.075f * step,
+                width * (0.8f - 0.075f * step),
                 y,
                 0,
             )

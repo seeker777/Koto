@@ -508,15 +508,6 @@ fun AppearanceSettingsScreen(
                         },
                     )
                 }
-                item {
-                    SettingsChoicePreference(
-                        title = stringResource(R.string.language),
-                        iconRes = R.drawable.ic_language,
-                        value = state.appLocale,
-                        options = options.appLocales,
-                        onValueChange = onAppLocaleChange,
-                    )
-                }
             }
         }
 

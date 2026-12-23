@@ -29,23 +29,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.IntRect
 import coil3.ImageLoader
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.mapNotNull
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.skepsun.kototoro.core.prefs.ReaderMode
 import org.skepsun.kototoro.core.prefs.ReaderBackground
 import org.skepsun.kototoro.core.prefs.ReaderAnimation
 import org.skepsun.kototoro.reader.core.ZoomMode
 import org.skepsun.kototoro.core.ui.compose.KototoroLoadingIndicator
-import org.skepsun.kototoro.reader.ui.loadSeekPreview
-import org.skepsun.kototoro.reader.ui.pager.ReaderPageSplit
 import org.skepsun.kototoro.reader.ui.resolvePagedReaderAnchorPosition
 import org.skepsun.kototoro.reader.ui.pager.ReaderPage
 
@@ -263,23 +259,11 @@ fun ComposePagedReader(
             }
     }
 
-    val context = LocalContext.current
-    var seekPreview by remember(displayedPages) { mutableStateOf<Pair<Long, ImageBitmap>?>(null) }
     LaunchedEffect(requestedPage, requestedPageSmooth, isAnimationEnabled, displayedPages) {
         requestedPage?.takeIf { it in displayedPages.indices && it != pagerState.currentPage }?.let {
             if (shouldAnimatePageNavigation(pagerState.currentPage, it, requestedPageSmooth, isAnimationEnabled)) {
                 pagerState.animateScrollToPage(it)
             } else {
-                val page = displayedPages[it]
-                val offscreen = kotlin.math.abs(pagerState.currentPage - it) >
-                    resolveReaderBeyondViewportPageCount(isPreloadReductionEnabled)
-                if (!requestedPageSmooth && offscreen && !page.isChapterBreak && page.split == ReaderPageSplit.NONE) {
-                    // Keep the last frame visible while obtaining a small local image. The full renderer
-                    // must still get a chance to load if storage is slow or the thumbnail is unavailable.
-                    seekPreview = withTimeoutOrNull(120L) {
-                        loadSeekPreview(context, page, imagePipeline, imageLoader, allowNetwork = false)
-                    }?.let { bitmap -> page.readerKey to bitmap }
-                }
                 pagerState.scrollToPage(it)
             }
         }
@@ -299,38 +283,60 @@ fun ComposePagedReader(
 
     val pageContent: @Composable PagerScope.(Int) -> Unit = { position ->
         val page = displayedPages[position]
-        val transform = if (pageAnimation == ReaderAnimation.DEFAULT || pageAnimation == ReaderAnimation.ADVANCED) {
+        val effectiveAdvancedAnchorPage = if (
+            !pagerState.isScrollInProgress &&
+            abs(pagerState.currentPageOffsetFraction) < ADVANCED_PAGE_EPSILON
+        ) {
+            pagerState.currentPage
+        } else {
+            advancedAnchorPage
+        }
+        val advancedNavigationProgress = if (pageAnimation == ReaderAnimation.ADVANCED) {
+            resolveAdvancedNavigationProgress(
+                anchorPage = effectiveAdvancedAnchorPage,
+                currentPage = pagerState.currentPage,
+                currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
+            )
+        } else {
+            0f
+        }
+        val advancedIncomingPage = when {
+            advancedNavigationProgress > ADVANCED_PAGE_EPSILON -> effectiveAdvancedAnchorPage + 1
+            advancedNavigationProgress < -ADVANCED_PAGE_EPSILON -> effectiveAdvancedAnchorPage - 1
+            else -> null
+        }
+        val transform = if (pageAnimation == ReaderAnimation.DEFAULT) {
             ComposeReaderPageTransform()
         } else {
-            val logicalOffset = (position - pagerState.currentPage) - pagerState.currentPageOffsetFraction
+            val pageOffset = if (pageAnimation == ReaderAnimation.ADVANCED) {
+                // Keep the settled page as the anchor so the animated and static
+                // pages do not swap when currentPage changes at the midpoint.
+                (effectiveAdvancedAnchorPage - position) + advancedNavigationProgress
+            } else {
+                val logicalOffset = (position - pagerState.currentPage) - pagerState.currentPageOffsetFraction
+                if (reverseLayout && !isVertical) -logicalOffset else logicalOffset
+            }
             resolveComposeReaderPageTransform(
                 animation = pageAnimation,
-                pageOffset = if (reverseLayout && !isVertical) -logicalOffset else logicalOffset,
+                pageOffset = pageOffset,
                 isVertical = isVertical,
                 isReversed = reverseLayout,
+                navigationProgress = advancedNavigationProgress,
+                isSettledPage = pageAnimation == ReaderAnimation.ADVANCED &&
+                    effectiveAdvancedAnchorPage == position,
+                isIncomingPage = pageAnimation == ReaderAnimation.ADVANCED &&
+                    advancedIncomingPage == position,
                 isCurlUnfolding = isSimulationCurlUnfolding,
             )
         }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(if (pageAnimation == ReaderAnimation.ADVANCED) advancedPagerZIndex(position) else transform.zIndex)
+                .zIndex(transform.zIndex)
                 .graphicsLayer {
-                    val translation = if (pageAnimation == ReaderAnimation.ADVANCED) {
-                        advancedPagerPinOffset(
-                            page = position,
-                            anchorPage = advancedAnchorPage,
-                            currentPage = pagerState.currentPage,
-                            currentPageOffsetFraction = pagerState.currentPageOffsetFraction,
-                            isScrollInProgress = pagerState.isScrollInProgress,
-                            isReversed = reverseLayout && !isVertical,
-                        )
-                    } else {
-                        transform.translationFactor
-                    }
                     alpha = transform.alpha
-                    translationX = if (isVertical) 0f else translation * size.width
-                    translationY = if (isVertical) translation * size.height else 0f
+                    translationX = if (isVertical) 0f else transform.translationFactor * size.width
+                    translationY = if (isVertical) transform.translationFactor * size.height else 0f
                 }
                 .composeReaderPageCurl(transform, isVertical, reverseLayout, pageCurlState),
         ) {
@@ -352,7 +358,6 @@ fun ComposePagedReader(
                 zoomMode = zoomMode,
                 isCropEnabled = isCropEnabled,
                 isPageVisible = pagerState.settledPage == position,
-                seekPreview = seekPreview?.takeIf { it.first == page.readerKey }?.second,
                 modifier = Modifier.fillMaxSize(),
             )
             when (pageAnimation) {
@@ -421,6 +426,7 @@ internal fun shouldFlingAfterTransform(singlePointerTransformed: Boolean, hadMul
 
 internal const val ZOOM_ANIMATION_DURATION_MS = 220
 internal const val PAGED_ZOOM_EPSILON = 0.001f
+internal const val ADVANCED_PAGE_EPSILON = 0.001f
 internal const val SIMULATION_PAGE_EPSILON = 0.001f
 internal const val READER_ANIMATION_DEBUG_TAG = "ReaderPageAnimation"
 private const val WEBTOON_AHEAD_CACHE_FRACTION = 2f

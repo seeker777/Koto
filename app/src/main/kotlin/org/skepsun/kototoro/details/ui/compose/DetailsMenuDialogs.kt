@@ -78,7 +78,9 @@ internal fun resolveReadActionLabel(
     historyInfo: HistoryInfo,
     isLoading: Boolean,
 ): String {
-    val isChaptersLoading = isLoading && (historyInfo.totalChapters <= 0 || historyInfo.isChapterMissing)
+    // A load in flight always reads as loading. A stored chapter count used to hide it, so a
+    // slow details screen looked frozen with "-" where the chapter count goes.
+    val isChaptersLoading = isLoading
     val defaultReadRes = when (contentType) {
         ContentType.VIDEO, ContentType.HENTAI_VIDEO -> R.string.play
         else -> R.string.read

@@ -49,24 +49,6 @@ object BuiltInSpaces {
             ),
             sortKey = 0,
         ),
-        SpaceContext(
-            id = Novel,
-            kind = SpaceKind.NOVEL,
-            allowedContentTypes = setOf(
-                ContentType.NOVEL,
-                ContentType.HENTAI_NOVEL,
-            ),
-            sortKey = 1,
-        ),
-        SpaceContext(
-            id = Anime,
-            kind = SpaceKind.ANIME,
-            allowedContentTypes = setOf(
-                ContentType.VIDEO,
-                ContentType.HENTAI_VIDEO,
-            ),
-            sortKey = 2,
-        ),
     )
 }
 

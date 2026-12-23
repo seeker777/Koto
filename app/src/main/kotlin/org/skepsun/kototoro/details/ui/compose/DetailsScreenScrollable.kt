@@ -1,8 +1,6 @@
 package org.skepsun.kototoro.details.ui.compose
 
 import org.skepsun.kototoro.scrobbling.common.domain.model.ScrobblerService
-import org.skepsun.kototoro.community.ui.formatCommunityScore
-import org.skepsun.kototoro.community.ui.CommunityRatingViewModel
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -53,7 +51,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.res.painterResource
 import org.skepsun.kototoro.migration.data.FavouriteTitle
-import org.skepsun.kototoro.migration.ui.duplicate.duplicateSourceTitle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -92,8 +89,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.request.ImageRequest
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.community.domain.CommunityExternalRef
-import org.skepsun.kototoro.community.domain.CommunityExternalService
 import org.skepsun.kototoro.core.model.LocalMangaSource
 import org.skepsun.kototoro.core.model.appUrl
 import org.skepsun.kototoro.core.model.getLocalizedTitle
@@ -244,6 +239,11 @@ internal fun DetailsScrollableContent(
     onToggleChaptersReversed: () -> Unit = {},
     onOpenChapter: (Long) -> Unit = {},
     onPlayFromFirstClick: () -> Unit = {},
+    /** The first load has nothing to draw yet: the header must not pretend the screen is ready. */
+    isDetailsLoading: Boolean = false,
+    /** The capped wait is over and the source never answered. */
+    detailsLoadFailed: Boolean = false,
+    onRetryLoad: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isWorkActionEnabled = isWorkDetails && !isTemporaryReadOnly
@@ -275,13 +275,6 @@ internal fun DetailsScrollableContent(
                     .padding(horizontal = outerHorizontalPadding, vertical = 8.dp),
             )
         }
-        if (savedElsewhere != null) {
-            OtherSourceFavouriteNotice(
-                source = org.skepsun.kototoro.core.model.ContentSource(savedElsewhere.source),
-                onClick = { onOpenFavourite(savedElsewhere.id) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = outerHorizontalPadding, vertical = 4.dp),
-            )
-        }
         if (sourceHealthNotice != null) {
             DetailsSourceHealthNotice(
                 message = sourceHealthNotice,
@@ -302,27 +295,15 @@ internal fun DetailsScrollableContent(
                 null
             }
         }
-        val communityContent = remember(mangaDetails) { mangaDetails?.toContent() }
-        val communityTrackerRefs = remember(linkedTrackingItems) {
-            linkedTrackingItems.mapNotNull { item ->
-                CommunityExternalService.of(item.service.name)?.let { CommunityExternalRef(it, item.remoteId) }
-            }
-        }
-        // One instance for the meta strip's score and the rating section further down.
-        val communityViewModel = hiltViewModel<CommunityRatingViewModel>(
-            key = "community-rating-${communityContent?.id ?: 0L}",
-        )
-        LaunchedEffect(communityContent, communityTrackerRefs) {
-            communityContent?.let { communityViewModel.bind(it, communityTrackerRefs) }
-        }
-        val communityState = communityViewModel.state.collectAsStateWithLifecycle().value
-        val sourceScore = remember(communityContent?.hasRating, communityContent?.rating) {
-            communityContent?.takeIf { it.hasRating }
+        val sourceContent = remember(mangaDetails) { mangaDetails?.toContent() }
+        val sourceScore = remember(sourceContent?.hasRating, sourceContent?.rating) {
+            sourceContent?.takeIf { it.hasRating }
                 ?.let { String.format(java.util.Locale.getDefault(), "%.1f", it.rating * 10f) }
         }
-        val ratingBringIntoView = remember { BringIntoViewRequester() }
-        val ratingScope = rememberCoroutineScope()
         DetailsHeader(
+            isDetailsLoading = isDetailsLoading,
+            detailsLoadFailed = detailsLoadFailed,
+            onRetryLoad = onRetryLoad,
             mangaDetails = mangaDetails,
             localSize = localSize,
             favouriteCategories = favouriteCategories,
@@ -404,12 +385,8 @@ internal fun DetailsScrollableContent(
             onUpdateLinkedTrackingStatus = onUpdateLinkedTrackingStatus,
             onUpdateReadingStatus = onUpdateReadingStatus,
             onUpdateUnifiedRating = onUpdateUnifiedRating,
-            metaRatingValue = communityState?.rating?.let { formatCommunityScore(it.mean) } ?: sourceScore,
-            onMetaRatingClick = if (communityContent != null && !preferLightweightFirstFrame) {
-                { ratingScope.launch { ratingBringIntoView.bringIntoView() } }
-            } else {
-                null
-            },
+            metaRatingValue = sourceScore,
+            onMetaRatingClick = null,
             onRemoveLinkedTracking = { match -> onActionClick(DetailsAction.RemoveTrackingMatch(match)) },
             onBindTrackingSuggestion = { match -> onActionClick(DetailsAction.BindTrackingMatch(match)) },
             onOpenTrackingSuggestion = { match ->
@@ -480,26 +457,6 @@ internal fun DetailsScrollableContent(
                     onShowAll = { onActionClick(DetailsAction.ToggleList) },
                 )
             }
-            if (!preferLightweightFirstFrame && communityContent != null) {
-                DetailsRatingHost(
-                    content = communityContent,
-                    community = communityState,
-                    communityViewModel = communityViewModel,
-                    trackerRefs = communityTrackerRefs,
-                    sourceScore = sourceScore,
-                    linkedTrackingItems = linkedTrackingItems,
-                    trackerRating = unifiedRating,
-                    onUpdateTrackerRating = onUpdateTrackerRating,
-                    horizontalPadding = outerHorizontalPadding,
-                    onSearchTitle = { title -> onActionClick(DetailsAction.SearchTitleEverywhere(title)) },
-                    onOpenContent = { content -> onActionClick(DetailsAction.OpenContent(content)) },
-                    trackerCommentCount = trackerCommentCount,
-                    trackerReviewCount = trackerReviewCount,
-                    onOpenTrackerComments = { onActionClick(DetailsAction.ShowTrackerComments) },
-                    onOpenTrackerReviews = { onActionClick(DetailsAction.ShowTrackerReviews) },
-                    modifier = Modifier.bringIntoViewRequester(ratingBringIntoView),
-                )
-            }
             if (!preferLightweightFirstFrame && relatedContent.isNotEmpty()) {
                 DetailsRelatedContentSection(
                     items = relatedContent,
@@ -556,35 +513,6 @@ internal fun DetailsScrollableContent(
             }
         }
         Spacer(modifier = Modifier.height(bottomSpacerHeight))
-    }
-}
-
-@Composable
-private fun OtherSourceFavouriteNotice(source: ContentSource, onClick: () -> Unit, modifier: Modifier) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(painterResource(R.drawable.ic_heart), contentDescription = null, modifier = Modifier.size(18.dp))
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.details_possible_favourite), style = MaterialTheme.typography.labelMedium)
-                Text(
-                    text = duplicateSourceTitle(source),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(painterResource(R.drawable.ic_arrow_forward), contentDescription = null, modifier = Modifier.size(18.dp))
-        }
     }
 }
 

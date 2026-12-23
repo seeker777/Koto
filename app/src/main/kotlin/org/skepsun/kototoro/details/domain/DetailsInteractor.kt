@@ -98,6 +98,14 @@ class DetailsInteractor @Inject constructor(
 
     suspend fun findRemote(seed: Content) = localContentRepository.getRemoteContent(seed)
 
+    /**
+     * Deletes downloaded chapters through the repository, unchanged: the per-title
+     * lock, the linked-directory guard and the localStorageChanges emit that
+     * reconciles every screen with the disk all stay where they were.
+     */
+    suspend fun deleteChapters(manga: Content, ids: Set<Long>) =
+        localContentRepository.deleteChapters(manga, ids)
+
     private fun observeIncognitoMode() = settings.observeAsFlow(AppSettings.KEY_INCOGNITO_MODE) {
         isIncognitoModeEnabled
     }

@@ -1,11 +1,10 @@
 package org.skepsun.kototoro.details.ui.pager
 
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import org.skepsun.kototoro.video.player.MeasuredVideoSize
-import org.skepsun.kototoro.video.player.VideoQualitySizeProber
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -40,6 +39,7 @@ import org.skepsun.kototoro.core.util.LocaleStringComparator
 import org.skepsun.kototoro.core.util.ext.MutableEventFlow
 import org.skepsun.kototoro.core.util.ext.call
 import org.skepsun.kototoro.core.util.ext.combine
+import org.skepsun.kototoro.core.util.ext.processLifecycleScope
 import org.skepsun.kototoro.core.util.ext.requireValue
 import org.skepsun.kototoro.core.util.ext.sortedWithSafe
 import org.skepsun.kototoro.details.data.ContentDetails
@@ -53,11 +53,6 @@ import org.skepsun.kototoro.download.ui.worker.DownloadTask
 import org.skepsun.kototoro.download.ui.worker.DownloadTaskKind
 import org.skepsun.kototoro.download.ui.worker.DownloadWorker
 import org.skepsun.kototoro.download.ui.worker.ExecutionChapterRef
-import org.skepsun.kototoro.download.ui.worker.VideoDownloadSubtitleSelection
-import org.skepsun.kototoro.reader.translate.data.ChapterTranslationStore
-import org.skepsun.kototoro.reader.translate.data.TranslatedChapters
-import org.skepsun.kototoro.reader.translate.data.resolveChapterTranslationKey
-import org.skepsun.kototoro.reader.translate.data.resolveChapterTranslationLanguagePair
 import org.skepsun.kototoro.history.data.HistoryRepository
 import org.skepsun.kototoro.list.domain.ListFilterOption
 import org.skepsun.kototoro.local.domain.DeleteLocalContentUseCase
@@ -71,11 +66,6 @@ import org.skepsun.kototoro.parsers.model.ContentState
 import org.skepsun.kototoro.reader.ui.ReaderActivity
 import org.skepsun.kototoro.reader.ui.ReaderState
 import org.skepsun.kototoro.reader.ui.ReaderViewModel
-import org.skepsun.kototoro.video.domain.VideoCandidate
-import org.skepsun.kototoro.video.domain.resolveDownloadVideoCandidate
-import org.skepsun.kototoro.video.domain.resolveVideoCandidates
-import org.skepsun.kototoro.video.ui.VideoPlayerActivity
-import org.skepsun.kototoro.video.ui.VideoChaptersViewModel
 import java.time.Instant
 
 abstract class ChaptersPagesViewModel(
@@ -87,8 +77,6 @@ abstract class ChaptersPagesViewModel(
     private val deleteLocalContentUseCase: DeleteLocalContentUseCase,
     protected val mangaRepositoryFactory: ContentRepository.Factory,
     private val localStorageChanges: SharedFlow<LocalContent?>,
-    private val chapterTranslationStore: ChapterTranslationStore,
-    private val videoQualitySizeProber: VideoQualitySizeProber,
 ) : BaseViewModel() {
 
     val mangaDetails = MutableStateFlow<ContentDetails?>(null)
@@ -96,24 +84,6 @@ abstract class ChaptersPagesViewModel(
 
     /** Furthest chapter in saved history, or 0 when unavailable. */
     val furthestReadChapterId = MutableStateFlow(0L)
-
-    data class VideoSubtitleOption(val key: String, val label: String)
-
-    data class QualityProbeResult(
-        val snapshot: Set<Long>,
-        val qualities: List<String>,
-        val subtitlesByQuality: Map<String?, List<VideoSubtitleOption>> = emptyMap(),
-        val defaultQuality: String? = null,
-        /** The probed episode, not a promise that the other episodes have the same streams. */
-        val episodeTitle: String? = null,
-        val selectedEpisodes: List<ContentChapter> = emptyList(),
-        val measureBatchSample: (suspend (String?) -> Unit)? = null,
-    )
-    val onShowVideoQualityDialog = MutableEventFlow<QualityProbeResult>()
-
-    /** Sizes of the quality options of the open quality dialog, keyed by option title; filled in as they are measured. */
-    val videoQualitySizes = MutableStateFlow<Map<String, MeasuredVideoSize>>(emptyMap())
-    private var videoQualitySizeJob: Job? = null
 
     val onActionDone = MutableEventFlow<ReversibleAction>()
     val onDownloadStarted = MutableEventFlow<Unit>()
@@ -199,123 +169,6 @@ abstract class ChaptersPagesViewModel(
 
     private val downloadInvalidation = MutableStateFlow(0)
 
-    private val translationRefresh = MutableStateFlow(0)
-
-    /**
-     * Re-reads stored translations when the user edits anything that changes the produced pixels, so a
-     * finished chapter flips to "made with other settings" without leaving the screen.
-     */
-    private val translationRecipeRefresh: Flow<String?> = settings.observeChanges()
-        .filter { key -> key == null || key.startsWith(TRANSLATION_PREF_PREFIX) }
-        // Preference listeners only fire on change, so without an initial value the five-way combine below
-        // would never emit and the chapter list would stay at its initial empty state.
-        .onStart { emit(null) }
-
-    /**
-     * Chapters whose background translation already finished, split by whether it still matches the
-     * current translation settings.
-     *
-     * The rendered pages live in an evictable page cache, so this marker is the only stable signal the
-     * chapter list can use for the "translated" badge; the recipe fingerprint lets the same record say
-     * "made with older settings, offer a re-translate".
-     */
-    private val translatedChaptersFlow: Flow<TranslatedChapters> = combine(
-        mangaDetails,
-        translationRefresh,
-        settings.observeAsStateFlow(
-            scope = viewModelScope + Dispatchers.Default,
-            key = AppSettings.KEY_READER_TRANSLATION_SOURCE_LANG,
-            valueProducer = { readerTranslationSourceLanguage },
-        ),
-        settings.observeAsStateFlow(
-            scope = viewModelScope + Dispatchers.Default,
-            key = AppSettings.KEY_READER_TRANSLATION_TARGET_LANG,
-            valueProducer = { readerTranslationTargetLanguage },
-        ),
-        translationRecipeRefresh,
-    ) { details, _, sourceLanguage, targetLanguage, _ ->
-        val content = details?.toContent() ?: return@combine TranslatedChapters.EMPTY
-        val languagePair = resolveChapterTranslationLanguagePair(
-            preferredSourceLanguage = sourceLanguage,
-            contentLanguage = content.source.getLocale()?.language,
-            targetLanguage = targetLanguage,
-        )
-        val key = settings.resolveChapterTranslationKey(
-            sourceLang = languagePair.first,
-            targetLang = languagePair.second,
-        )
-        val states = chapterTranslationStore.chapterStates(mangaId = content.id, key = key)
-        if (states.isEmpty()) {
-            TranslatedChapters.EMPTY
-        } else {
-            TranslatedChapters(
-                ready = states.filterValues { it.isPrepared && !it.isStale }.keys.toSet(),
-                stale = states.filterValues { it.isPrepared && it.isStale }.keys.toSet(),
-                partial = buildMap {
-                    for ((chapterId, state) in states) {
-                        val progress = state.progress ?: continue
-                        if (state.isPartial) put(chapterId, progress)
-                    }
-                },
-            )
-        }
-    }
-        // Belt and braces: the chapter list itself must never be held empty while waiting for a badge input.
-        .onStart { emit(TranslatedChapters.EMPTY) }
-        .distinctUntilChanged()
-
-    val translatedChapterIds: StateFlow<Set<Long>> = translatedChaptersFlow
-        .map { it.ready + it.stale }
-        .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, emptySet())
-
-    /**
-     * Persists how far a chapter translation got, for the chapter list to show.
-     *
-     * The interactive reader has no "job" to write this: it translates the pages it shows. Calling this after
-     * each page turns the reader's lazy progress into the same ledger the background job fills, so a chapter
-     * translated inside the reader is marked translated (or partially translated) exactly like a job's output.
-     */
-    protected suspend fun recordChapterTranslationProgress(
-        mangaId: Long,
-        chapterId: Long,
-        donePages: Int,
-        totalPages: Int,
-    ) {
-        if (mangaId == 0L || chapterId == 0L || totalPages <= 0 || donePages <= 0) return
-        val content = mangaDetails.value?.toContent() ?: return
-        val languagePair = resolveChapterTranslationLanguagePair(
-            preferredSourceLanguage = settings.readerTranslationSourceLanguage,
-            contentLanguage = content.source.getLocale()?.language,
-            targetLanguage = settings.readerTranslationTargetLanguage,
-        )
-        val key = settings.resolveChapterTranslationKey(
-            sourceLang = languagePair.first,
-            targetLang = languagePair.second,
-        )
-        chapterTranslationStore.markProgress(
-            mangaId = mangaId,
-            chapterId = chapterId,
-            key = key,
-            donePages = donePages,
-            totalPages = totalPages,
-        )
-        if (donePages >= totalPages) {
-            chapterTranslationStore.markPrepared(
-                mangaId = mangaId,
-                chapterId = chapterId,
-                key = key,
-                pages = totalPages,
-            )
-        }
-    }
-
-    /** Ids whose stored translation came from other settings; the row offers a re-translate for them. */
-    val staleTranslationChapterIds: StateFlow<Set<Long>> = translatedChaptersFlow
-        .map { it.stale }
-        .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, emptySet())
-
-    private val translatedChapterIdsFlow: Flow<Set<Long>> = translatedChaptersFlow.map { it.ready }
-
     private val chapterSourceDetails = mangaDetails.distinctUntilChanged { old, new ->
         old === new || (
             old != null && new != null &&
@@ -389,26 +242,7 @@ abstract class ChaptersPagesViewModel(
     }
 
     val chapters = combine(
-        combine(baseChaptersFlow, translatedChaptersFlow) { list, translated ->
-            if (translated.isEmpty) {
-                list
-            } else {
-                list.map { item ->
-                    val isReady = item.chapter.id in translated.ready
-                    val isStale = item.chapter.id in translated.stale
-                    val partial = translated.partial[item.chapter.id]
-                    if (isReady || isStale || partial != null) {
-                        item.copy(
-                            isTranslated = isReady,
-                            isTranslationStale = isStale,
-                            translationProgress = partial,
-                        )
-                    } else {
-                        item
-                    }
-                }
-            }
-        },
+        combine(baseChaptersFlow, downloadInvalidation) { list, _ -> list },
         isChaptersReversed,
         isHideReadChapters,
         isMergeRepeatedChapters,
@@ -450,10 +284,6 @@ abstract class ChaptersPagesViewModel(
         launchJob(Dispatchers.Default) {
             localStorageChanges
                 .collect { onDownloadComplete(it) }
-        }
-        launchJob(Dispatchers.Default) {
-            chapterTranslationStore.changes
-                .collect { translationRefresh.update { it + 1 } }
         }
         launchJob(Dispatchers.Default) {
             mangaDetails.collect { details ->
@@ -511,6 +341,12 @@ abstract class ChaptersPagesViewModel(
     }
 
     fun getContentOrNull(): Content? = mangaDetails.value?.toContent()
+
+    /** Translate these chapters, one after another. Overridden by the details view model. */
+    open fun translateChapters(chapterIds: Collection<Long>) = Unit
+
+    /** Rebuilds the translated marks from what is already stored. Overridden by the details view model. */
+    open fun rebuildTranslationMarks(chapterIds: Collection<Long>) = Unit
 
     fun requireContent() = mangaDetails.requireValue().toContent()
 
@@ -574,52 +410,9 @@ abstract class ChaptersPagesViewModel(
         }
     }
 
+    /** 视频清晰度选择已随视频功能移除：直接按默认清晰度下载。 */
     fun probeAndDownload(snapshot: Set<Long>) {
-        launchJob(Dispatchers.Default) {
-            val manga = mangaDetails.value?.toContent() ?: return@launchJob
-            val type = manga.source.getContentType()
-            if (type != ContentType.VIDEO && type != ContentType.HENTAI_VIDEO) return@launchJob
-
-            val selected = chapters.value.map { it.chapter }.filter { it.id in snapshot }
-            val byId = selected.associateBy(ContentChapter::id)
-            val chapter = snapshot.firstNotNullOfOrNull(byId::get) ?: return@launchJob
-            val resolvedSnapshot = byId.keys.toSet()
-            val repo = mangaRepositoryFactory.create(manga.source)
-
-            videoQualitySizeJob?.cancel()
-            videoQualitySizes.value = emptyMap()
-            // A failure reaches the error snackbar (which can offer to solve a challenge) and an empty result
-            // gets its own message: offering a lone "Default" here would only queue a download that fails (#920).
-            val candidates = repo.resolveVideoCandidates(chapter)
-            if (candidates.isEmpty()) {
-                onShowMessage.call(R.string.video_download_no_streams)
-                return@launchJob
-            }
-            val preview = videoDownloadPreview(
-                resolvedSnapshot, chapter.title, candidates, settings.preferredDownloadVideoQuality,
-                selectedEpisodes = selected,
-            ) { candidate ->
-                if (candidate.title.trim() !in videoQualitySizes.value) {
-                    withContext(Dispatchers.IO) {
-                        videoQualitySizeProber.measureEach(listOf(candidate)) { title, size ->
-                            videoQualitySizes.update { it + (title to size) }
-                        }
-                    }
-                }
-            }
-            onShowVideoQualityDialog.call(preview)
-            if (resolvedSnapshot.size > 1) return@launchJob
-            val measuredCandidates = candidates
-                .filter { it.title.isNotBlank() || preview.defaultQuality == "" }
-                .distinctBy { it.title.trim() }
-            if (measuredCandidates.isNotEmpty()) {
-                videoQualitySizeJob = viewModelScope.launch(Dispatchers.IO) {
-                    videoQualitySizeProber.measureEach(measuredCandidates) { title, size ->
-                        videoQualitySizes.update { it + (title to size) }
-                    }
-                }
-            }
-        }
+        download(snapshot, isMeteredNetworkAllowed = true)
     }
 
     fun download(
@@ -648,79 +441,6 @@ abstract class ChaptersPagesViewModel(
             downloadScheduler.schedule(setOf(manga to task))
             onDownloadStarted.call(Unit)
         }
-    }
-
-    /**
-     * Background "translate" action of a chapter row: downloads the chapter first when it is still
-     * remote, then translates it as a whole chapter.
-     */
-    fun translate(
-        snapshot: Set<Long>,
-        isMeteredNetworkAllowed: Boolean,
-        isRetranslation: Boolean = false,
-    ) {
-        if (snapshot.isEmpty()) {
-            return
-        }
-        if (settings.readerTranslationApiEndpoint.isBlank() && settings.readerTranslationOnnxModelId.isBlank()) {
-            // Without an engine the job would finish without translating anything and still look successful.
-            onShowMessage.call(R.string.novel_reader_translation_not_configured)
-            return
-        }
-        val manga = mangaDetails.value?.toContent() ?: return
-        val items = chapters.value.filter { it.chapter.id in snapshot }
-        if (items.isEmpty()) {
-            return
-        }
-        val task = DownloadTask.createExecutionTask(
-            executionMangaId = manga.id,
-            displayMangaId = manga.id,
-            isPaused = false,
-            isSilent = snapshot.size == 1,
-            executionChapterIds = items.map { it.chapter.id }.toLongArray(),
-            executionChapterRefs = items.map { ExecutionChapterRef.fromChapter(it.chapter) },
-            destination = null,
-            format = null,
-            allowMeteredNetwork = isMeteredNetworkAllowed,
-            kind = DownloadTaskKind.TRANSLATE,
-            isRetranslation = isRetranslation,
-        )
-        launchJob(Dispatchers.Default) {
-            downloadScheduler.schedule(setOf(manga to task))
-            onDownloadStarted.call(Unit)
-        }
-    }
-
-    /** Chapters of this content whose translation job is running right now. */
-    val activeTranslationChapterIds: StateFlow<Set<Long>> = downloadScheduler.observeWorks()
-        .map { works ->
-            val mangaId = mangaDetails.value?.toContent()?.id ?: return@map emptySet<Long>()
-            val running = works.filter { !it.state.isFinished }
-            if (running.isEmpty()) return@map emptySet<Long>()
-            withContext(Dispatchers.IO) {
-                val chapters = mutableSetOf<Long>()
-                for (work in running) {
-                    val task = downloadScheduler.getTask(work.id) ?: continue
-                    if (task.kind != DownloadTaskKind.TRANSLATE) continue
-                    if (task.executionMangaId != mangaId && task.displayMangaId != mangaId) continue
-                    chapters += task.executionChapterIds?.toList().orEmpty()
-                }
-                chapters
-            }
-        }
-        .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(5_000), emptySet())
-
-    /** Stops translation jobs for this content without touching downloads. */
-    fun cancelTranslation() {
-        val manga = mangaDetails.value?.toContent() ?: return
-        launchJob(Dispatchers.Default) {
-            downloadScheduler.cancelTranslation(manga.id)
-            onActionDone.call(ReversibleAction(R.string.translation_cancelled, null))
-        }
-    }
-
-    fun prepareTranslation(snapshot: Set<Long>, isMeteredNetworkAllowed: Boolean) {
-        schedulePreparation(snapshot, DownloadTaskKind.PREPARE_TRANSLATION, isMeteredNetworkAllowed)
     }
 
     /**
@@ -772,6 +492,47 @@ abstract class ChaptersPagesViewModel(
         }
     }
 
+    /**
+     * Deletes downloaded chapters with no message and no waiting. The rows change
+     * here, synchronously -- a deleted chapter becomes its plain source row again,
+     * or leaves a local or downloaded-only list -- and the files follow. They used
+     * to change only after a foreground service had started, the files had gone and
+     * the whole folder had been re-parsed, which is what the "removed in the
+     * background" snackbar was apologising for.
+     *
+     * The repository still re-parses and emits the real result, and the collector in
+     * init overwrites this state with the disk, so the optimistic rows are only ever
+     * a head start. A failure has to re-read the disk itself: the linked-directory
+     * guard and the not-stored check throw before the repository's emit, and rows
+     * trimmed for a deletion that never happened would be a lie.
+     */
+    fun deleteChapters(chapterIds: Set<Long>) {
+        if (chapterIds.isEmpty()) {
+            return
+        }
+        // Captured before the state is trimmed: the repository gets what the service
+        // used to be handed, not a content whose chapters are already gone.
+        val manga = mangaDetails.value?.toContent() ?: return
+        removeLocalChaptersFromState(chapterIds)
+        // Process scope, not viewModelScope: leaving the screen right after tapping
+        // delete must not cancel a half-finished deletion.
+        processLifecycleScope.launch(Dispatchers.IO) {
+            try {
+                interactor.deleteChapters(manga, chapterIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                runCatching { onDownloadComplete(null) }
+                errorEvent.call(e)
+            }
+        }
+    }
+
+    /** Trims [chapterIds] out of the shown state; the details screen also trims its base. */
+    protected open fun removeLocalChaptersFromState(chapterIds: Set<Long>) {
+        mangaDetails.update { it?.withoutLocalChapters(chapterIds) }
+    }
+
     private fun List<ChapterListItem>.filterSearch(query: String): List<ChapterListItem> {
         if (query.isEmpty() || this.isEmpty()) {
             return this
@@ -785,8 +546,6 @@ abstract class ChaptersPagesViewModel(
 
     private companion object {
 
-        /** Every preference that can change a translation recipe starts with this prefix. */
-        const val TRANSLATION_PREF_PREFIX = "reader_translation"
 
     }
 
@@ -841,37 +600,3 @@ internal fun List<ChapterListItem>.mergeRepeated(): List<ChapterListItem> {
 }
 
 private data class ReadMarks(val current: Long, val furthest: Long, val keepDimmed: Boolean)
-
-/** Only the selected sample is resolved here. The worker re-applies these preferences to each episode. */
-internal fun videoDownloadPreview(
-    snapshot: Set<Long>,
-    episodeTitle: String?,
-    candidates: List<VideoCandidate>,
-    globalPreferences: String,
-    selectedEpisodes: List<ContentChapter> = emptyList(),
-    measureSample: suspend (VideoCandidate) -> Unit,
-): ChaptersPagesViewModel.QualityProbeResult {
-    val qualities = candidates.map { it.title.trim() }.filter(String::isNotBlank).distinct()
-    val streams = (listOf<String?>(null) + qualities).associateWith { quality ->
-        resolveDownloadVideoCandidate(candidates, quality, globalPreferences)
-    }
-    return ChaptersPagesViewModel.QualityProbeResult(
-        snapshot = snapshot,
-        qualities = qualities,
-        defaultQuality = streams[null]?.title?.trim(),
-        episodeTitle = episodeTitle,
-        selectedEpisodes = selectedEpisodes.filter { it.id in snapshot }.distinctBy(ContentChapter::id),
-        measureBatchSample = if (snapshot.size > 1) {
-            { quality -> streams[quality]?.let { measureSample(it) } }
-        } else {
-            null
-        },
-        subtitlesByQuality = streams.mapValues { (_, stream) ->
-            stream?.subtitleTracks.orEmpty().mapNotNull { track ->
-                if (track.uri == null) return@mapNotNull null
-                val key = VideoDownloadSubtitleSelection.key(track.languageTag, track.label) ?: return@mapNotNull null
-                ChaptersPagesViewModel.VideoSubtitleOption(key, track.label.ifBlank { track.languageTag.orEmpty() })
-            }.distinctBy { it.key }
-        },
-    )
-}

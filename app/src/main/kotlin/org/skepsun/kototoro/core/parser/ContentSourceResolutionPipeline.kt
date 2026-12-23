@@ -1,7 +1,6 @@
 package org.skepsun.kototoro.core.parser
 
 import androidx.annotation.AnyThread
-import org.skepsun.kototoro.core.BaseAppHolder
 import org.skepsun.kototoro.core.extensions.GlobalExtensionManager
 import org.skepsun.kototoro.core.model.ContentSource as resolveContentSourceByName
 import org.skepsun.kototoro.core.model.ContentSourceInfo
@@ -242,8 +241,7 @@ class ContentSourceResolutionPipeline internal constructor(
 
         fun defaultExternalEpoch(): Long {
             val globalVersion = GlobalExtensionManager.version.toLong()
-            val cloudstreamVersion = (BaseAppHolder.get()?.version ?: -1).toLong()
-            return (globalVersion shl 32) xor (cloudstreamVersion and 0xffffffffL)
+            return globalVersion shl 32
         }
     }
 }

@@ -30,7 +30,6 @@ import org.skepsun.kototoro.parsers.model.Content
 import org.skepsun.kototoro.parsers.util.runCatchingCancellable
 import org.skepsun.kototoro.reader.ui.FULLY_READ_CHAPTER_ID
 import org.skepsun.kototoro.reader.ui.ReaderState
-import org.skepsun.kototoro.video.data.VideoDownloadIndex
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,7 +45,6 @@ class ReadingResumeAvailability @Inject constructor(
     private val networkState: NetworkState,
     private val historyRepository: HistoryRepository,
     private val localIndex: LocalContentIndex,
-    private val videoIndex: VideoDownloadIndex,
     private val localRepository: LocalMangaRepository,
 ) {
     // A file removed outside the app emits no storage event; a failed tap asks observers to look again.
@@ -61,7 +59,6 @@ class ReadingResumeAvailability @Inject constructor(
                 .distinctUntilChanged()
             val storageChanges = merge(
                 localIndex.observeChanges(),
-                videoIndex.changes.filter { it == content.id }.map { Unit },
                 rechecks,
             ).onStart { emit(Unit) }
             combine(chapterId, storageChanges) { id, _ -> id }
@@ -84,11 +81,7 @@ class ReadingResumeAvailability @Inject constructor(
         return resolveOfflineResume(
             chapterId = chapterId,
             isVideo = content.looksLikeLocalVideoContent(),
-            findDownloadedVideo = { id ->
-                withContext(Dispatchers.IO) {
-                    videoIndex.getUri(content.id, id)?.toString()?.takeIf(::hasReadablePayload)
-                }
-            },
+            findDownloadedVideo = { null },
             findLocalChapter = { id ->
                 withContext(Dispatchers.IO) {
                     runCatchingCancellable {

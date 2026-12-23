@@ -46,7 +46,6 @@ import org.skepsun.kototoro.parsers.model.NovelChapterContent
 import org.skepsun.kototoro.parsers.model.RATING_UNKNOWN
 import org.skepsun.kototoro.parsers.model.SortOrder
 import org.skepsun.kototoro.parsers.util.longHashCode
-import org.skepsun.kototoro.reader.novel.NovelHtmlNormalizer
 import org.skepsun.kototoro.tsundoku.model.TsundokuNovelSource
 import java.net.URLEncoder
 
@@ -394,7 +393,7 @@ class TsundokuNovelRepository(
         }
 
         val html = parts.joinToString("\n") { part ->
-            if (HTML_BODY_TAG.containsMatchIn(part)) part else NovelHtmlNormalizer.fromPlainText(part)
+            if (HTML_BODY_TAG.containsMatchIn(part)) part else part
         }
         val images = pages.mapNotNull { page ->
             page.imageUrl?.takeIf { it.isNotBlank() }

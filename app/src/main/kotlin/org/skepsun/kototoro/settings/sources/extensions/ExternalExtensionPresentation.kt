@@ -131,12 +131,10 @@ internal fun observeInstalledExtensionEntries(
         }
 
         ExternalExtensionType.CLOUDSTREAM -> combine(
-            context?.let { org.skepsun.kototoro.core.BaseAppHolder.get()?.sources } ?: flowOf(emptyList()),
+            flowOf(emptyList<Any>()),
             flowOf(context?.getSharedPreferences("cloudstream_plugin_versions", android.content.Context.MODE_PRIVATE)),
-        ) { runtimeSources, prefs ->
-            val packageSourceNames = runtimeSources
-                .groupBy { it.pluginPackageName }
-                .mapValues { (_, sources) -> sources.map { it.displayName }.distinct().sorted() }
+        ) { _, _ ->
+            val packageSourceNames = emptyMap<String, List<String>>()
             val prefs = context?.getSharedPreferences("cloudstream_plugin_versions", android.content.Context.MODE_PRIVATE)
             val pluginsDir = context?.filesDir?.let { java.io.File(java.io.File(it, "cloudstream"), "plugins") }
             pluginsDir?.listFiles()

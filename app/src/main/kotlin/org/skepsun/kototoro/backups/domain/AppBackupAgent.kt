@@ -112,14 +112,6 @@ class AppBackupAgent : BackupAgent() {
                             captchaAutoResolveCoordinator = entryPoint.captchaAutoResolveCoordinator(),
                         ),
                     ),
-                    cloudstreamRuntimeManager = org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager(
-                        context = applicationContext,
-                        contentHttpClient = okhttp3.OkHttpClient(),
-                        settings = appSettings,
-                        solveCoordinator = entryPoint.cloudflareSolveCoordinator(),
-                        clearanceSolver = entryPoint.webViewClearanceSolver(),
-                        proxyProvider = entryPoint.proxyProvider(),
-                    ),
                     tsundokuExtensionManager = org.skepsun.kototoro.tsundoku.TsundokuExtensionManager(
                         context = applicationContext,
                         loader = org.skepsun.kototoro.tsundoku.TsundokuExtensionLoader(
@@ -143,12 +135,10 @@ class AppBackupAgent : BackupAgent() {
                     ),
                     sourceAvailabilityRepository = SourceAvailabilityRepository(appSettings),
                     contentTypeBackfill = org.skepsun.kototoro.space.data.ContentTypeBackfill(db),
-                    sourceStateModifiedStore = entryPoint.sourceStateModifiedStore(),
                 ),
                 savedFiltersRepository = SavedFiltersRepository(
                     context = applicationContext,
                 ),
-                sourceStateModifiedStore = entryPoint.sourceStateModifiedStore(),
             ),
         )
         try {
@@ -238,14 +228,6 @@ class AppBackupAgent : BackupAgent() {
                                 captchaAutoResolveCoordinator = entryPoint.captchaAutoResolveCoordinator(),
                             ),
                         ),
-                        cloudstreamRuntimeManager = org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager(
-                            context = applicationContext,
-                            contentHttpClient = okhttp3.OkHttpClient(),
-                            settings = appSettings,
-                            solveCoordinator = entryPoint.cloudflareSolveCoordinator(),
-                            clearanceSolver = entryPoint.webViewClearanceSolver(),
-                            proxyProvider = entryPoint.proxyProvider(),
-                        ),
                         tsundokuExtensionManager = org.skepsun.kototoro.tsundoku.TsundokuExtensionManager(
                             context = applicationContext,
                             loader = org.skepsun.kototoro.tsundoku.TsundokuExtensionLoader(
@@ -269,12 +251,10 @@ class AppBackupAgent : BackupAgent() {
                         ),
                         sourceAvailabilityRepository = SourceAvailabilityRepository(appSettings),
                         contentTypeBackfill = org.skepsun.kototoro.space.data.ContentTypeBackfill(db),
-                        sourceStateModifiedStore = entryPoint.sourceStateModifiedStore(),
                     ),
                     savedFiltersRepository = SavedFiltersRepository(
                         context = applicationContext,
                     ),
-                    sourceStateModifiedStore = entryPoint.sourceStateModifiedStore(),
                 ),
             )
             destination.delete()

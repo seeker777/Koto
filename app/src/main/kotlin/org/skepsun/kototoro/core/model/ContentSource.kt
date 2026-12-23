@@ -72,7 +72,6 @@ fun ContentSource(name: String?, fallbackContentType: ContentType?): ContentSour
     }
     org.skepsun.kototoro.core.extensions.GlobalExtensionManager.findKotatsuParserSourceByName(name)?.let { return it }
     org.skepsun.kototoro.core.extensions.GlobalExtensionManager.findContentSourceByName(name)?.let { return it }
-    org.skepsun.kototoro.core.BaseAppHolder.get()?.findSourceByName(name)?.let { return it }
 
     // Fallbacks: If not loaded yet, return stable AnonymousContentSource
     // Keep the original name so it isn't lost if the source loads later
@@ -208,8 +207,7 @@ fun ContentSource.getSummary(context: Context, contentType: ContentType? = null)
     is KotatsuParserSource,
     is org.skepsun.kototoro.mihon.model.MihonMangaSource,
     is org.skepsun.kototoro.aniyomi.model.AniyomiAnimeSource,
-    is org.skepsun.kototoro.ireader.model.IReaderMangaSource,
-    is org.skepsun.kototoro.cloudstream.model.CloudstreamSource -> {
+    is org.skepsun.kototoro.ireader.model.IReaderMangaSource -> {
         val resolvedContentType = contentType ?: getContentType()
         val type = context.getString(resolvedContentType.titleResId)
         val lang = source.locale.toLocale()
@@ -245,7 +243,6 @@ fun ContentSource.getOriginLabel(context: Context): String? = when (this) {
     is org.skepsun.kototoro.mihon.model.MihonMangaSource -> "Mihon"
     is org.skepsun.kototoro.aniyomi.model.AniyomiAnimeSource -> "Aniyomi"
     is org.skepsun.kototoro.ireader.model.IReaderMangaSource -> "IReader"
-    is org.skepsun.kototoro.cloudstream.model.CloudstreamSource -> "Cloudstream"
     is org.skepsun.kototoro.core.jsonsource.JsonContentSource,
     is org.skepsun.kototoro.core.jsonsource.JsonSourceListSource -> {
         val type = org.skepsun.kototoro.core.jsonsource.SourceTypeIdentifier().getSourceType(name)
@@ -287,7 +284,6 @@ fun ContentSource.getTitle(context: Context): String {
         is org.skepsun.kototoro.aniyomi.model.AniyomiAnimeSource -> source.displayName
         is org.skepsun.kototoro.ireader.model.IReaderMangaSource -> source.displayName
         is org.skepsun.kototoro.tsundoku.model.TsundokuNovelSource -> source.displayName
-        is org.skepsun.kototoro.cloudstream.model.CloudstreamSource -> source.displayName
         else -> {
             // Try to handle anonymous wrappers for APK-housed ecosystems (JSON, Mihon,
             // Aniyomi, IReader, Tsundoku, Cloudstream). The live instance is being resolved
@@ -295,8 +291,6 @@ fun ContentSource.getTitle(context: Context): String {
             // leaking the raw `PREFIX_{id}` key on screen.
             if (source.name.startsWith("MIHON_")) {
                 "Loading Mihon source..."
-            } else if (source.name.startsWith("CLOUDSTREAM_")) {
-                "Loading Cloudstream source..."
             } else if (source.name.startsWith("JSON_")) {
                 "Loading JSON source..."
             } else if (source.name.startsWith("ANIYOMI_")) {
@@ -334,8 +328,6 @@ fun ContentSource.getStableIdentityKey(): String {
             "aniyomi:${source.pkgName}:${source.sourceId}:${source.language}:${source.contentType.name}"
         is org.skepsun.kototoro.ireader.model.IReaderMangaSource ->
             "ireader:${source.pkgName}:${source.catalogueSource.id}:${source.language}:${source.contentType.name}"
-        is org.skepsun.kototoro.cloudstream.model.CloudstreamSource ->
-            "cloudstream:${source.pluginPackageName}:${source.pluginFileName}:${source.api.name}:${source.locale}:${source.contentType.name}"
         is org.skepsun.kototoro.core.parser.external.ExternalContentSource ->
             "external:${source.packageName}:${source.authority}"
         is org.skepsun.kototoro.core.jsonsource.JsonContentSource ->

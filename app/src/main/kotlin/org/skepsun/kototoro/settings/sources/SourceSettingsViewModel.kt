@@ -18,8 +18,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamContentRepository
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager
 import org.skepsun.kototoro.core.model.ContentSource
 import org.skepsun.kototoro.core.nav.AppRouter
 import org.skepsun.kototoro.core.network.cookies.MutableCookieJar
@@ -63,7 +61,6 @@ class SourceSettingsViewModel @Inject constructor(
     private val jsonSourceManager: JsonSourceManager,
     private val jsSourceParser: JSSourceParser,
     private val webViewExecutor: WebViewExecutor,
-    private val cloudstreamRuntimeManager: CloudstreamRuntimeManager,
 ) : BaseViewModel(), SharedPreferences.OnSharedPreferenceChangeListener {
 
     private val initialSource = ContentSource(savedStateHandle.get<String>(AppRouter.KEY_SOURCE))
@@ -84,10 +81,8 @@ class SourceSettingsViewModel @Inject constructor(
     val isAuthorized = MutableStateFlow<Boolean?>(null)
     val browserUrl = MutableStateFlow<String?>(null)
 
-    /** The Cloudstream plugin providing this source has a settings screen of its own. */
-    val hasCloudstreamPluginSettings: Boolean =
-        (repository as? CloudstreamContentRepository)?.let { cloudstreamRuntimeManager.hasPluginSettings(it.source) } == true
-    private var cloudstreamPluginSettingsOpened = false
+    /** The Cloudstream runtime is gone from this build, so no source has a plugin settings screen. */
+    val hasCloudstreamPluginSettings: Boolean = false
     val isEnabled = mangaSourcesRepository.observeIsEnabled(source)
         .map<Boolean, Boolean?> { it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -167,9 +162,6 @@ class SourceSettingsViewModel @Inject constructor(
                         ?.site
                 }.getOrNull()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
             }
-            is org.skepsun.kototoro.cloudstream.runtime.CloudstreamContentRepository -> {
-                browserUrl.value = repository.source.api.mainUrl.takeIf { it.isNotBlank() }
-            }
             is KotatsuParserRepository -> {
                 browserUrl.value = "https://${repository.domain}"
                 repository.getConfig().subscribe(this)
@@ -177,35 +169,7 @@ class SourceSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Opens the Cloudstream plugin's own settings over [activity], loading the plugin with it first if needed. */
-    fun openCloudstreamPluginSettings(activity: AppCompatActivity) {
-        val repository = repository as? CloudstreamContentRepository ?: return
-        launchJob(Dispatchers.Default) {
-            val open = withContext(Dispatchers.IO) {
-                cloudstreamRuntimeManager.preparePluginSettings(repository.source, activity)
-            }
-            if (open == null) {
-                // The plugin stopped providing a settings screen, or is no longer loaded: say so instead of doing nothing.
-                onMessage.call(R.string.cloudstream_plugin_settings_unavailable)
-                return@launchJob
-            }
-            withContext(Dispatchers.Main) {
-                if (activity.isFinishing || activity.isDestroyed) return@withContext
-                cloudstreamPluginSettingsOpened = true
-                open(activity)
-            }
-        }
-    }
-
     override fun onCleared() {
-        if (cloudstreamPluginSettingsOpened) {
-            // Plugins read their settings when they load (CNC Verse picks its catalogs then) and ask Cloudstream to
-            // restart; loading the plugin again applies them should the person decline.
-            val source = (repository as CloudstreamContentRepository).source
-            ProcessLifecycleOwner.get().lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { cloudstreamRuntimeManager.reloadPlugin(source) }
-            }
-        }
         when (repository) {
             is ParserContentRepository -> {
                 repository.getConfig().unsubscribe(this)

@@ -34,19 +34,23 @@ composeCompiler {
 def allAbiFilters = ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86']
 def requestedTaskNames = gradle.startParameter.taskNames.collect { it.toLowerCase(Locale.ROOT) }
 def debugOnlyAbiBuild = !requestedTaskNames.isEmpty() &&
-	requestedTaskNames.any { it.contains('debug') } &&
+	requestedTaskNames.any { it.contains('debug') || it.contains('benchmark') } &&
 	requestedTaskNames.every { !it.contains('release') && !it.contains('nightly') }
-def lanPairingExperimental = providers.gradleProperty('kototoroLanPairingExperimental').getOrElse('false') == 'true'
-// Official APK workflows explicitly enable this with a complete, verified native artifact.
-def lanSyncRelease = providers.gradleProperty('kototoroLanSyncRelease').getOrElse('false') == 'true'
-def lanPairingNativeArtifact = providers.gradleProperty('kototoroLanPairingNativeArtifact').orNull
-if (lanPairingNativeArtifact != null && !lanPairingExperimental && !lanSyncRelease) {
-	throw new GradleException('A LAN pairing native artifact requires an enabled LAN sync build')
+// -PmangaOnlyArm64：漫画精简版只发布 arm64-v8a 单架构包，避免为已无用的 ABI 编译原生库。
+def arm64OnlyBuild = gradle.startParameter.projectProperties.containsKey('mangaOnlyArm64')
+def lanPairingExperimental = false
+def lanSyncRelease = false
+def lanPairingNativeArtifact = null
+def activeAbiFilters = (debugOnlyAbiBuild || arm64OnlyBuild) ? ['arm64-v8a'] : allAbiFilters
+
+// 漫画精简版使用独立包名与独立签名，可与官方原版共存安装。
+// 签名信息从 local.properties 读取（该文件不入库），缺失时回落到官方 release 属性或 debug 签名。
+def kotoroLocalProperties = new Properties()
+def kotoroLocalPropertiesFile = rootProject.file('local.properties')
+if (kotoroLocalPropertiesFile.exists()) {
+	kotoroLocalPropertiesFile.withInputStream { kotoroLocalProperties.load(it) }
 }
-if (lanSyncRelease && lanPairingNativeArtifact == null) {
-	throw new GradleException('kototoroLanSyncRelease requires a verified Android LAN pairing artifact')
-}
-def activeAbiFilters = debugOnlyAbiBuild ? ['arm64-v8a'] : allAbiFilters
+def kotoroStoreFile = kotoroLocalProperties.getProperty('kotoro.storeFile')
 
 android {
 	// Phase B: Compose 1.12 requires compileSdk 37; targetSdk stays 36
@@ -69,15 +73,25 @@ android {
 				keyPassword = RELEASE_KEY_PASSWORD
 			}
 		}
+		// 漫画精简版专用签名：与官方包签名不同，两者可同时安装。
+		kotoro {
+			if (kotoroStoreFile) {
+				storeFile file(kotoroStoreFile)
+				storePassword kotoroLocalProperties.getProperty('kotoro.storePassword')
+				keyAlias kotoroLocalProperties.getProperty('kotoro.keyAlias')
+				keyPassword kotoroLocalProperties.getProperty('kotoro.keyPassword')
+			}
+		}
 	}
 
 	defaultConfig {
-		applicationId 'org.skepsun.kototoro'
+		// Koto: own package, installs beside KoTo Lite and upstream Kototoro.
+		applicationId 'org.skepsun.kototoro.koto'
 		minSdk = 26
 		// Phase E: targetSdk 37. Large-screen orientation locks are skipped in
 		// ScreenOrientationHelper to match Android 17 behavior.
 		targetSdk = 37
-		versionCode = 1299
+		versionCode = 1400
 		versionName = '2.7.4'
 		manifestPlaceholders = [
 			appClassName: 'org.skepsun.kototoro.KototoroApp'
@@ -86,7 +100,9 @@ android {
 		testInstrumentationRunner 'org.skepsun.kototoro.HiltTestRunner'
 		androidResources {
 			// https://issuetracker.google.com/issues/408030127
-			generateLocaleConfig = false
+			generateLocaleConfig false
+			// 精简版只随包分发中英文资源，其余语言从 resources.arsc 中剔除。
+			localeFilters += ['en', 'zh', 'zh-rTW']
 		}
 		def localProperties = new Properties()
 		def localPropertiesFile = rootProject.file('local.properties')
@@ -108,18 +124,6 @@ android {
 			?: 'demo_app_secret').toString()
 		buildConfigField 'String', 'DANDANPLAY_APP_ID', "\"${dandanAppId}\""
 		buildConfigField 'String', 'DANDANPLAY_APP_SECRET', "\"${dandanAppSecret}\""
-		externalNativeBuild {
-			cmake {
-				cppFlags ""
-				abiFilters(*activeAbiFilters)
-			}
-		}
-	}
-	externalNativeBuild {
-		cmake {
-			path "src/main/cpp/CMakeLists.txt"
-			version = "3.22.1"
-		}
 	}
 	buildTypes {
 		debug {
@@ -131,13 +135,18 @@ android {
 			minifyEnabled true
 			shrinkResources = true
 			proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-			// Only apply signing config if it's properly configured
-			if (project.hasProperty('RELEASE_STORE_FILE')) {
-				signingConfig = signingConfigs.release
+			// 优先用漫画精简版专用签名，其次官方 release 属性，最后 debug 签名兜底。
+			if (kotoroStoreFile) {
+				signingConfig signingConfigs.kotoro
+			} else if (project.hasProperty('RELEASE_STORE_FILE')) {
+				signingConfig signingConfigs.release
+			} else {
+				signingConfig signingConfigs.debug
 			}
 		}
 		benchmark {
 			initWith release
+			// Koto installs beside KoTo Lite: no suffix on the benchmark build.
 			buildConfigField 'boolean', 'LAN_SYNC_AVAILABLE', 'false'
 			signingConfig = signingConfigs.debug
 			matchingFallbacks = ['release']
@@ -166,6 +175,7 @@ android {
 	packaging {
 		jniLibs {
 			useLegacyPackaging = true
+			excludes += ['**/libonnxruntime.so', '**/libopencv_java4.so', '**/libtranslate_jni.so', '**/libmlkit_google_ocr_pipeline.so', '**/libdjl_tokenizer.so', '**/liblanguage_id_l2c_jni.so', '**/libonnxruntime4j_jni.so']
 			pickFirsts += [
 				'lib/arm64-v8a/libquickjs.so',
 				'lib/armeabi-v7a/libquickjs.so',
@@ -375,94 +385,6 @@ def tsukiSanitizedJarTask = tasks.register('prepareTsukiRuntimeJar', Jar) {
 }
 def tsukiRuntimeJar = files(tsukiSanitizedJarTask.flatMap { it.archiveFile })
 
-def cloudstreamSourceJar = layout.projectDirectory.file('libs/cloudstream3-library-jvm-1.0.1.jar')
-// Official library:jvmJar built from recloudstream/cloudstream commit caf0db3dc13bd75a496d4a94152bb8f22f8fdb1e.
-def cloudstreamSourceSha256 = '0a281a34bc4335f024b9bf0ac55ba341d7ae99f5b8918c692c669d7d0bed600e'
-def cloudstreamSanitizedJarTask = tasks.register('prepareCloudstreamRuntimeJar', Jar) {
-	archiveBaseName.set('cloudstream3-runtime')
-	archiveVersion.set('pre-release')
-	destinationDirectory.set(layout.buildDirectory.dir('generated/cloudstream'))
-	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-	preserveFileTimestamps = false
-	reproducibleFileOrder = true
-
-	from({
-		def sourceJar = cloudstreamSourceJar.asFile
-		if (!sourceJar.exists()) {
-			throw new GradleException("Missing Cloudstream source jar: ${sourceJar.absolutePath}")
-		}
-		zipTree(sourceJar)
-	}) {
-		// library:jvmJar contains a no-op JVM resolver. Kototoro supplies the Android implementation.
-		exclude 'com/lagradost/cloudstream3/network/WebViewResolver*.class'
-		// The JVM context helper always returns null. Kototoro supplies the Android implementation.
-		exclude 'com/lagradost/api/ContextHelper_jvmKt.class'
-	}
-
-	doLast {
-		[
-			(cloudstreamSourceJar.asFile): cloudstreamSourceSha256,
-		].each { inputJar, expectedSha256 ->
-			def digest = java.security.MessageDigest.getInstance('SHA-256')
-			inputJar.withInputStream { input ->
-				byte[] buffer = new byte[8192]
-				for (int read = input.read(buffer); read != -1; read = input.read(buffer)) {
-					digest.update(buffer, 0, read)
-				}
-			}
-			def actualSha256 = digest.digest().encodeHex().toString()
-			if (actualSha256 != expectedSha256) {
-				throw new GradleException(
-					"Unexpected Cloudstream jar SHA-256 for ${inputJar.name}: ${actualSha256}; expected ${expectedSha256}",
-				)
-			}
-		}
-
-		def outputJar = archiveFile.get().asFile
-		def forbiddenEntries = []
-		ZipFile zipFile = new ZipFile(outputJar)
-		try {
-			zipFile.entries().each { entry ->
-				if (
-					entry.name.startsWith('coil3/') ||
-					entry.name.startsWith('androidx/') ||
-					entry.name.startsWith('kotlinx/coroutines/') ||
-					entry.name.startsWith('com/google/android/material/') ||
-					(
-						(entry.name ==~ /.*\/R(\$[^\/]+)?\.class$/ || entry.name.endsWith('/BuildConfig.class')) &&
-						!entry.name.startsWith('com/lagradost/cloudstream3/') &&
-						!entry.name.startsWith('com/lagradost/api/')
-					)
-				) {
-					forbiddenEntries << entry.name
-				}
-			}
-		} finally {
-			zipFile.close()
-		}
-		if (!forbiddenEntries.isEmpty()) {
-			throw new GradleException("Sanitized Cloudstream jar still contains forbidden entries: ${forbiddenEntries.take(5)}")
-		}
-		ZipFile verifiedZipFile = new ZipFile(outputJar)
-		try {
-			[
-				'com/lagradost/cloudstream3/plugins/BasePlugin.class',
-				'com/lagradost/cloudstream3/utils/ExtractorApi.class',
-				'com/lagradost/cloudstream3/utils/JsInterpreterKt.class',
-				// The official NewPipe-backed extractor; the host bundles NewPipeExtractor for it (#608).
-				'com/lagradost/cloudstream3/extractors/YoutubeExtractor.class',
-			].each { requiredEntry ->
-				if (verifiedZipFile.getEntry(requiredEntry) == null) {
-					throw new GradleException("Sanitized Cloudstream jar is missing ${requiredEntry}")
-				}
-			}
-		} finally {
-			verifiedZipFile.close()
-		}
-	}
-}
-
-def cloudstreamRuntimeJar = files(cloudstreamSanitizedJarTask.flatMap { it.archiveFile })
 
 /**
  * T0.3 offline self-built fixture APKs (docs/architecture/tsundoku-extension-integration-plan,
@@ -533,7 +455,6 @@ dependencies {
 	// Shared Google Drive HTTP protocol; Android supplies the Ktor OkHttp engine and authorization.
 	implementation project(':core-net')
 	implementation project(':core-cloudflare')
-	implementation project(':cloudstream-shared')
 	// Portable source protocol; the Android adapter reuses the existing repository factory.
 	implementation project(':core-source')
 	implementation project(':source-legado')
@@ -541,7 +462,6 @@ dependencies {
 	// Reader semantics (scenes, geometry, planner contract) — pure JVM module extracted per
 	// improvement plan 2026-09 §8.2; app depends one-way on :reader-core (I1 compile boundary).
 	implementation project(':reader-core')
-	implementation project(':reader-novel')
 	implementation project(':core-ui')
 	// UMA/Usagi plugins are compiled against Tsuki. The host must provide this API at runtime.
 	add(tsukiRuntimeSource.name, libs.tsuki)
@@ -614,8 +534,6 @@ dependencies {
 
 	// Foldable/Window layout
 	implementation libs.androidx.window
-	implementation 'com.fasterxml.jackson.core:jackson-databind:2.15.2'
-	implementation 'com.fasterxml.jackson.module:jackson-module-kotlin:2.15.2'
 
 	implementation libs.androidx.room.runtime
 	implementation libs.androidx.room.ktx
@@ -624,6 +542,8 @@ dependencies {
 	implementation libs.androidx.paging.compose
 
 	implementation libs.okhttp
+	implementation "com.google.android.gms:play-services-mlkit-text-recognition:19.0.2"
+	implementation "com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1"
 	implementation libs.okhttp.tls
 	implementation libs.okhttp.brotli
 	implementation libs.okhttp.zstd
@@ -649,11 +569,6 @@ dependencies {
 	
 	// Rhino JavaScript engine for Legado compatibility (NewPipeExtractor runs YouTube's player JS on it too)
 	implementation libs.rhino
-	// Cloudstream's YouTube extractor and YouTube plugins resolve streams with NewPipeExtractor, as in the official app
-	implementation(libs.newpipe.extractor) {
-		// The javax.script adapter: Android has no javax.script, and NewPipe calls Rhino directly.
-		exclude group: 'org.mozilla', module: 'rhino-engine'
-	}
 	// QuickJS library (Android packaged)
 	implementation libs.quickjsKt
 
@@ -686,43 +601,16 @@ dependencies {
 	// EPUB support for Novelia Wenku
 	implementation libs.epublib
 
-	// Media3 for video playback
-	implementation libs.androidx.media3.exoplayer
-	implementation libs.androidx.media3.ui
-	implementation libs.androidx.media3.exoplayer.hls
-	implementation libs.androidx.media3.exoplayer.dash
-	implementation libs.androidx.media3.datasource.okhttp
-	implementation libs.nextlib.media3ext
-	implementation libs.androidx.media3.effect
-	implementation libs.libass.media
-	implementation libs.bytedance.danmaku.render.engine
+	// 播放器依赖已随视频功能移除，仅保留 media3-common 供 Legado 脚本桥的 MediaItem 契约使用。
+	implementation 'androidx.media3:media3-common:1.9.3'
+	// NanoHTTPD 仍被 TVBox/JSON 源蜘蛛运行时（VideoLocalCacheProxy）使用。
 	implementation libs.nanohttpd
-	implementation libs.mlkit.text.recognition
-	implementation libs.mlkit.text.recognition.japanese
-	implementation libs.mlkit.text.recognition.chinese
-	implementation libs.mlkit.text.recognition.korean
-	implementation libs.mlkit.translate
-	implementation libs.mlkit.language.id
-	implementation libs.onnxruntime.android
-	implementation libs.opencv.android
-	implementation libs.djl.tokenizers
-	// Native-only AAR repackaged from DJL's official prebuilt libdjl_tokenizer.so
-	// (publish.djl.ai/tokenizers/0.21.0/jnilib/0.38.0) — 0.38.0 is the first release
-	// whose Android binaries align ELF segments to 16 KB pages.
-	implementation files('libs/tokenizer-native-0.38.0.aar')
-	implementation cloudstreamRuntimeJar
-	implementation files('libs/jlibtorrent-2.0.12.9.jar')
-	runtimeOnly files('libs/jlibtorrent-android-arm-2.0.12.9.jar')
-	runtimeOnly files('libs/jlibtorrent-android-arm64-2.0.12.9.jar')
-	runtimeOnly files('libs/jlibtorrent-android-x86-2.0.12.9.jar')
-	runtimeOnly files('libs/jlibtorrent-android-x86_64-2.0.12.9.jar')
+	// 翻译（标题/画面）已从本构建移除：不再需要 MLKit / ONNX / OpenCV / DJL 依赖。
 	implementation libs.cryptography.core
 	implementation libs.cryptography.provider.optimal
-	implementation libs.djl.sentencepiece
 
 	implementation libs.acra.dialog
 
-	implementation libs.conscrypt.android
 	implementation libs.hidden.api.bypass
 	
 	// Mihon / Aniyomi extension compatibility

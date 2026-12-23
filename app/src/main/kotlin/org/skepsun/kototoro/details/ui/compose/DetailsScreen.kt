@@ -3,6 +3,7 @@ package org.skepsun.kototoro.details.ui.compose
 
 
 
+import org.skepsun.kototoro.details.ui.DetailsLoadPhase
 import org.skepsun.kototoro.core.ui.adaptive.rememberAndroidTabletLayoutClass
 import org.skepsun.kototoro.core.ui.adaptive.TabletDetailsPanes
 import org.skepsun.kototoro.core.ui.adaptive.TabletLayoutClass
@@ -342,7 +343,13 @@ private fun DetailsScreenContent(
     val readingStatus = detailsPrimaryUiState.readingStatus
     val unifiedRating = detailsPrimaryUiState.unifiedRating
     val canEditUnifiedRating = detailsPrimaryUiState.canEditUnifiedRating
-    val isLoading = detailsPrimaryUiState.isLoading
+    val isRefreshInFlight = detailsPrimaryUiState.isLoading
+    // The first load has nothing to draw yet: it has to read as loading everywhere except the
+    // pull-to-refresh ring, which stays quiet when a screen is entered.
+    val hasChaptersOnScreen = detailsPrimaryUiState.mangaDetails?.allChapters?.isNotEmpty() == true
+    val isFirstLoad = detailsPrimaryUiState.loadPhase == DetailsLoadPhase.Loading && !hasChaptersOnScreen
+    val detailsLoadFailed = detailsPrimaryUiState.loadPhase == DetailsLoadPhase.Failed && !hasChaptersOnScreen
+    val isLoading = isRefreshInFlight || isFirstLoad
     val entityRelationSections = detailsPrimaryUiState.entityRelationSections
     val activeLocalBrowserContent = detailsPrimaryUiState.activeLocalBrowserContent
     val isWorkDetails = detailsPrimaryUiState.isWorkDetails
@@ -581,50 +588,23 @@ private fun DetailsScreenContent(
         )
     }
     val snackbarHostState = remember { SnackbarHostState() }
-    val duplicateViewModel: org.skepsun.kototoro.migration.ui.duplicate.DuplicateFavouriteViewModel = hiltViewModel()
-    val duplicateResult by duplicateViewModel.duplicates.collectAsStateWithLifecycle()
-    var pendingDuplicateCheck by remember { mutableStateOf(false) }
-    var skipDuplicateSheet by remember { mutableStateOf(false) }
     // A plain tap on the heart saves into the default category when one is set; a long press always asks.
-    var saveToDefaultCategory by remember { mutableStateOf(false) }
     val favouriteScope = rememberCoroutineScope()
     val startFavouriteFlow: (Boolean) -> Unit = { useDefault ->
-        val current = content
-        if (current != null && favouriteCategories.isEmpty()) {
-            skipDuplicateSheet = false
-            saveToDefaultCategory = useDefault
-            pendingDuplicateCheck = true
-            duplicateViewModel.check(current)
+        if (useDefault && content != null && favouriteCategories.isEmpty()) {
+            favouriteScope.launch {
+                if (!viewModel.saveToDefaultFavouriteCategory()) {
+                    detailsScreenState.setShowFavoriteDialog(true)
+                }
+            }
         } else {
             detailsScreenState.setShowFavoriteDialog(true)
         }
     }
-    val sourceHealth by duplicateViewModel.health.collectAsStateWithLifecycle()
     val isFavourite = favouriteCategories.isNotEmpty()
     val previewContent = content?.takeIf { isWorkActionEnabled && !isFavourite }
-    var savedElsewhere by remember(previewContent?.id, previewContent?.source?.name) {
-        mutableStateOf<FavouriteTitle?>(null)
-    }
-    LaunchedEffect(lifecycleOwner, previewContent?.id, previewContent?.source?.name,
-        previewContent?.title, previewContent?.altTitles) {
-        val current = previewContent ?: return@LaunchedEffect
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            savedElsewhere = duplicateViewModel.preview(current)
-        }
-    }
-    LaunchedEffect(content?.id, isFavourite) {
-        val current = content ?: return@LaunchedEffect
-        if (isFavourite) duplicateViewModel.loadHealth(current)
-    }
-    val healthKind = when (sourceHealth) {
-        org.skepsun.kototoro.migration.domain.SourceHealthStatus.UNINSTALLED -> DetailsSourceNoticeKind.UNINSTALLED
-        org.skepsun.kototoro.migration.domain.SourceHealthStatus.BROKEN -> DetailsSourceNoticeKind.BROKEN
-        org.skepsun.kototoro.migration.domain.SourceHealthStatus.FAILING -> DetailsSourceNoticeKind.FAILING
-        // A disabled or merely suspicious source still works; the entry being open proves it, so no migrate prompt.
-        org.skepsun.kototoro.migration.domain.SourceHealthStatus.SUSPICIOUS,
-        org.skepsun.kototoro.migration.domain.SourceHealthStatus.DISABLED,
-        org.skepsun.kototoro.migration.domain.SourceHealthStatus.HEALTHY -> DetailsSourceNoticeKind.NONE
-    }
+    val savedElsewhere: FavouriteTitle? = null
+    val healthKind = DetailsSourceNoticeKind.NONE
     // A load that failed because the source cannot serve content is the same news as the health
     // warning, so it feeds the inline notice instead of a snackbar pinned over the "Read" dock.
     var sourceUnavailable by remember(content?.id) { mutableStateOf(false) }
@@ -649,10 +629,6 @@ private fun DetailsScreenContent(
         DetailsSourceNoticeKind.NONE -> null
     }
     val noticeMessage = noticeLabel?.let { stringResource(R.string.migration_health_details_warning, it) }
-    val onMigrateSource: () -> Unit = {
-        content?.let { appRouter.openMigration(longArrayOf(it.id)) }
-        Unit
-    }
     val toolbarGapPx = with(density) { 12.dp.toPx() }
 
     LaunchedEffect(availableTabIds) {
@@ -1576,7 +1552,7 @@ private fun DetailsScreenContent(
                                 }
                                 val toolbarSpacing = if (isIosStyle) paddingValues.calculateTopPadding() else 0.dp
                                 KototoroPullToRefreshBox(
-                                    isRefreshing = isLoading,
+                                    isRefreshing = isRefreshInFlight,
                                     onRefresh = { viewModel.reload() },
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1651,8 +1627,7 @@ private fun DetailsScreenContent(
                                         savedElsewhere = savedElsewhere,
                                         onOpenFavourite = { appRouter.openDetails(it) },
                                         sourceHealthNotice = noticeMessage,
-                                        onMigrateSource = onMigrateSource,
-                                        onDisableSourceNotice = onDisableSourceNotice,
+                                                                                onDisableSourceNotice = onDisableSourceNotice,
                                         sharedElementKey = sharedElementKey,
                                         pendingTagSearch = { detailsScreenState.setPendingTagSearch(it) },
                                         pendingAuthorSearch = { author, source ->
@@ -1702,6 +1677,9 @@ private fun DetailsScreenContent(
                                         onToggleChaptersReversed = { viewModel.setChaptersReversed(!isChaptersReversed) },
                                         onOpenChapter = openChapterById,
                                         onPlayFromFirstClick = playFromFirstEpisode,
+                                        isDetailsLoading = isFirstLoad,
+                                        detailsLoadFailed = detailsLoadFailed,
+                                        onRetryLoad = { viewModel.reload() },
                                     )
                                 }
                             }
@@ -1799,7 +1777,7 @@ private fun DetailsScreenContent(
                     containerColor = Color.Transparent,
                 ) { paddingValues ->
                             KototoroPullToRefreshBox(
-                                isRefreshing = isLoading,
+                                isRefreshing = isRefreshInFlight,
                                 onRefresh = { viewModel.reload() },
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1877,8 +1855,7 @@ private fun DetailsScreenContent(
                                 savedElsewhere = savedElsewhere,
                                 onOpenFavourite = { appRouter.openDetails(it) },
                                 sourceHealthNotice = noticeMessage,
-                                onMigrateSource = onMigrateSource,
-                                onDisableSourceNotice = onDisableSourceNotice,
+                                                                onDisableSourceNotice = onDisableSourceNotice,
                                 sharedElementKey = sharedElementKey,
                                 pendingTagSearch = { detailsScreenState.setPendingTagSearch(it) },
                                 pendingAuthorSearch = { author, source ->
@@ -1928,6 +1905,9 @@ private fun DetailsScreenContent(
                                 onToggleChaptersReversed = { viewModel.setChaptersReversed(!isChaptersReversed) },
                                 onOpenChapter = openChapterById,
                                 onPlayFromFirstClick = playFromFirstEpisode,
+                                isDetailsLoading = isFirstLoad,
+                                detailsLoadFailed = detailsLoadFailed,
+                                onRetryLoad = { viewModel.reload() },
                             )
                     }
                 }
@@ -2166,68 +2146,6 @@ private fun DetailsScreenContent(
             )
             }
 
-            val pendingDuplicateResult = if (pendingDuplicateCheck && content != null) duplicateResult else null
-            LaunchedEffect(
-                pendingDuplicateCheck,
-                content?.id,
-                pendingDuplicateResult,
-                skipDuplicateSheet,
-                saveToDefaultCategory,
-            ) {
-                if (
-                    pendingDuplicateCheck &&
-                    content != null &&
-                    pendingDuplicateResult != null &&
-                    (pendingDuplicateResult.isEmpty() || skipDuplicateSheet)
-                ) {
-                    pendingDuplicateCheck = false
-                    if (saveToDefaultCategory) {
-                        favouriteScope.launch {
-                            if (!viewModel.saveToDefaultFavouriteCategory()) {
-                                detailsScreenState.setShowFavoriteDialog(true)
-                            }
-                        }
-                    } else {
-                        detailsScreenState.setShowFavoriteDialog(true)
-                    }
-                }
-            }
-            if (
-                pendingDuplicateCheck &&
-                content != null &&
-                pendingDuplicateResult != null &&
-                pendingDuplicateResult.isNotEmpty() &&
-                !skipDuplicateSheet
-            ) {
-                org.skepsun.kototoro.migration.ui.duplicate.DuplicateFavouriteSheet(
-                    content = content,
-                    duplicates = pendingDuplicateResult,
-                    viewModel = duplicateViewModel,
-                    onOpen = { id ->
-                        pendingDuplicateCheck = false
-                        appRouter.openDetails(id)
-                    },
-                    onAddAnyway = { skipDuplicateSheet = true },
-                    onDismiss = { pendingDuplicateCheck = false },
-                )
-            }
-
-            if (isWorkActionEnabled && coverOptions != null && coverOptions.workId == coverChooserWorkId) {
-                DetailsCoverChooser(
-                    options = coverOptions,
-                    content = content,
-                    metadataService = selectedMetadataOption?.trackingService,
-                    onDismiss = { coverChooserWorkId = null },
-                    onConfirm = { choice ->
-                        coverChooserWorkId = null
-                        viewModel.chooseDetailsCover(coverOptions.workId, choice)
-                    },
-                    onEdit = {
-                        coverChooserWorkId = null
-                        handleActionClick(DetailsAction.EditOverride)
-                    },
-                )
-            }
             if (showFavoriteDialog && isWorkActionEnabled && content != null) {
             val allCategories by viewModel.allCategories.collectAsStateWithLifecycle()
             val hasHiddenCategories by viewModel.hasHiddenCategories.collectAsStateWithLifecycle()

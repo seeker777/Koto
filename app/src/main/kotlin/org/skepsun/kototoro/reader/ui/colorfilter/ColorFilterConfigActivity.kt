@@ -51,18 +51,11 @@ class ColorFilterConfigActivity : BaseComposeActivity() {
         setContent {
             KototoroTheme {
                 val colorFilter by viewModel.colorFilter.collectAsStateWithLifecycle()
-                val comparisonMode by viewModel.comparisonMode.collectAsStateWithLifecycle()
-                val previewModel by viewModel.previewModel.collectAsStateWithLifecycle()
-                val previewSourceSize by viewModel.previewSourceSize.collectAsStateWithLifecycle()
                 val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
                 BackHandler { handleNavigateBack() }
                 ColorFilterScreen(
-                    previewModel = previewModel,
-                    previewSourceSize = previewSourceSize,
                     colorFilter = colorFilter,
-                    comparisonMode = comparisonMode,
                     isLoading = isLoading,
-                    onComparisonModeChanged = viewModel::setComparisonMode,
                     onClose = ::handleNavigateBack,
                     onDone = { saveDialogVisible = true },
                     onReset = viewModel::reset,
@@ -83,12 +76,8 @@ class ColorFilterConfigActivity : BaseComposeActivity() {
 
     @Composable
     private fun ColorFilterScreen(
-        previewModel: Any,
-        previewSourceSize: androidx.compose.ui.unit.IntSize?,
         colorFilter: ReaderColorFilter?,
-        comparisonMode: ReaderComparisonMode,
         isLoading: Boolean,
-        onComparisonModeChanged: (ReaderComparisonMode) -> Unit,
         onClose: () -> Unit,
         onDone: () -> Unit,
         onReset: () -> Unit,
@@ -117,15 +106,11 @@ class ColorFilterConfigActivity : BaseComposeActivity() {
                     .padding(16.dp),
             ) {
                 ReaderColorCorrectionEditor(
-                    originalPreviewModel = previewModel,
+                    originalPreviewModel = viewModel.preview,
                     colorFilter = colorFilter,
                     isLoading = isLoading,
                     onColorFilterChange = viewModel::setColorFilter,
                     onReset = onReset,
-                    comparisonMode = comparisonMode,
-                    onComparisonModeChanged = onComparisonModeChanged,
-                    standaloneWindow = true,
-                    authoritativeSourceSize = previewSourceSize,
                 )
             }
         }

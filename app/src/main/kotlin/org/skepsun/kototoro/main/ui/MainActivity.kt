@@ -256,7 +256,7 @@ class MainActivity : BaseComposeActivity(), SystemInstallLauncherHost {
                     onRetrySearchSuggestions = searchSuggestionViewModel::retrySuggestions,
                     onSearchSourceToggle = searchSuggestionViewModel::onSourceToggle,
                     librarySearchQueries = librarySearchQueries,
-                    activeMetadataService = activeMetadataService,
+                    activeMetadataService = null,
                     activeSpaceContentType = activeSpaceContentType,
                     onSearchOverlayScopeChange = searchSuggestionViewModel::setOverlayScope,
                     onApplyLibrarySearch = { scope, query ->
@@ -650,13 +650,7 @@ class MainActivity : BaseComposeActivity(), SystemInstallLauncherHost {
         localVideoUrl: String?,
         contentType: ContentType? = null,
     ) {
-        if (localVideoUrl != null) {
-            // History cards don't carry episode lists. Open the indexed file directly,
-            // without requiring a remote details request before starting the player.
-            router.openVideo(localVideoUrl, manga = content, state = state)
-        } else {
-            router.openReader(manga = content, state = state, contentTypeOverride = contentType)
-        }
+        router.openReader(manga = content, state = state, contentTypeOverride = contentType)
     }
 
     override fun onPostResume() {

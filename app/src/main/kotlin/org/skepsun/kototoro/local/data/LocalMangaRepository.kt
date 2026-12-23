@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import org.skepsun.kototoro.core.db.MangaDatabase
 import org.skepsun.kototoro.core.db.entity.toContent
 import org.skepsun.kototoro.core.model.LocalMangaSource
+import org.skepsun.kototoro.core.model.ContentScopePolicy
 import org.skepsun.kototoro.core.model.isLocal
 import org.skepsun.kototoro.core.model.isNsfw
 import org.skepsun.kototoro.core.model.getContentType
@@ -107,7 +108,7 @@ class LocalMangaRepository @Inject constructor(
         } else {
             emptySet()
         },
-        availableContentTypes = EnumSet.of(ContentType.MANGA, ContentType.NOVEL, ContentType.VIDEO),
+        availableContentTypes = ContentScopePolicy.supportedTypes,
     )
 
     override suspend fun getList(offset: Int, order: SortOrder?, filter: ContentListFilter?): List<Content> {
@@ -135,6 +136,9 @@ class LocalMangaRepository @Inject constructor(
     private suspend fun getFilteredAndSortedList(order: SortOrder?, filter: ContentListFilter?): ArrayList<LocalContent> {
         localContentIndex.updateIfRequired()
         val list = getIndexedList()
+        // 本构建只支持漫画：磁盘上遗留的 EPUB/TXT（小说）与视频在列表层就被挡掉，
+        // 既覆盖旧数据，也覆盖"自动识别"导入可能带进来的非漫画文件。
+        list.retainAll { item -> ContentScopePolicy.isSupported(item.manga.source?.contentType) }
         if (settings.isNsfwContentDisabled) {
             list.removeAll { it.manga.isNsfw() }
         }
@@ -310,15 +314,32 @@ class LocalMangaRepository @Inject constructor(
         }.getOrNull()
     }
 
-    suspend fun findSavedContent(remoteContent: Content, withDetails: Boolean = true): LocalContent? = runCatchingCancellable {
+    suspend fun findSavedContent(
+        remoteContent: Content,
+        withDetails: Boolean = true,
+        allowSlowScan: Boolean = true,
+    ): LocalContent? = runCatchingCancellable {
         // very fast path: already indexed, so nothing is written back. Re-indexing the hit stored it
         // under the remote row (the File parse keeps the remote url), adding a duplicate library entry.
-        localContentIndex.get(remoteContent.id, withDetails)?.let { cached ->
+        val indexed = if (allowSlowScan) {
+            localContentIndex.get(remoteContent.id, withDetails)
+        } else {
+            // Opening a details screen must never trigger a full local-index rebuild:
+            // read the index as it stands and let the local list rebuild it.
+            localContentIndex.getIndexed(remoteContent.id, withDetails)
+        }
+        indexed?.let { cached ->
             return cached
         }
         // fast path
         findParser(remoteContent)?.let {
             return it.getContent(withDetails)
+        }
+        if (!allowSlowScan) {
+            // The index and the by-name lookup cover downloaded titles. Scanning every
+            // storage root and parsing every title in it, on every details open, for a
+            // title that is not downloaded, is what made chapter lists take seconds.
+            return null
         }
         // slow path
         val files = getAllStorageFiles()

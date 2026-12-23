@@ -180,6 +180,26 @@ data class TranslationUiState(
     val showTranslateAction: Boolean = false,
 )
 
+/**
+ * How the details screen's own load is going. The screen needs this apart from the loading counter:
+ * the first load runs silently (no pull-to-refresh ring on entry), so the counter says nothing while
+ * a title that has never been loaded waits on its source.
+ */
+sealed interface DetailsLoadPhase {
+
+    /** Nothing has been asked for yet. */
+    data object Idle : DetailsLoadPhase
+
+    /** The source has been asked and the screen has nothing to draw until it answers. */
+    data object Loading : DetailsLoadPhase
+
+    /** The load has put something on the screen. */
+    data object Loaded : DetailsLoadPhase
+
+    /** The capped wait ran out or the source refused: the screen has to say so. */
+    data object Failed : DetailsLoadPhase
+}
+
 data class DetailsPrimaryUiState(
     val mangaDetails: ContentDetails? = null,
     val remoteContent: Content? = null,
@@ -194,6 +214,7 @@ data class DetailsPrimaryUiState(
     val unifiedRating: Float = 0f,
     val canEditUnifiedRating: Boolean = false,
     val isLoading: Boolean = false,
+    val loadPhase: DetailsLoadPhase = DetailsLoadPhase.Idle,
     val entityRelationSections: List<EntityRelationSection> = emptyList(),
     val activeLocalBrowserContent: Content? = null,
     val isWorkDetails: Boolean = true,

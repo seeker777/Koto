@@ -4097,7 +4097,7 @@
     <string name="save_note">Uložit</string>
     <string name="migration_health_banner_disable">Nezobrazovat znovu</string>
     <string name="migration_health_banner_setting">Chyby zdrojů</string>
-    <string name="app_name" translatable="false">Kototoro</string>
+    <string name="app_name" translatable="false">Koto</string>
     <string name="about_author" translatable="false">by skepsun</string>
     <string name="check_for_new_chapters_alias">Kontrolovat nové kapitoly</string>
     <string name="keep_read_chapters_dimmed">Přečtené kapitoly ztlumené</string>

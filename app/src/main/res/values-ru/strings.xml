@@ -4494,7 +4494,7 @@
     <string name="discovery_feed_keyword_label">Ключевое слово</string>
     <string name="discovery_feed_keyword_hint">Введите поисковый запрос…</string>
     <string name="discovery_feed_display_name_label">Отображаемое имя</string>
-    <string name="app_name" translatable="false">Kototoro</string>
+    <string name="app_name" translatable="false">Koto</string>
     <string name="about_author" translatable="false">by skepsun</string>
     <string name="video_info_video_profile">Профиль видео: %s</string>
     <string name="video_info_dropped_frames">Пропущенные кадры: %s</string>

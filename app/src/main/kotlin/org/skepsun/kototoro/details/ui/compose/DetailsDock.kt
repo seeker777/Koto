@@ -705,7 +705,8 @@ private fun ChapterSelectionTopBar(
     modifier: Modifier = Modifier,
 ) {
     var isMoreExpanded by remember { mutableStateOf(false) }
-    val hasOverflowActions = state.canBookmark || state.canMarkCurrent || state.canPrepareSuperResolution
+    val hasOverflowActions = state.canBookmark || state.canMarkCurrent ||
+        state.canPrepareSuperResolution || state.canTranslate || state.canClearTranslation
     Row(
         modifier = modifier.height(ModernDetailsDockChromeHeight),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -763,6 +764,14 @@ private fun ChapterSelectionTopBar(
                         )
                     }
                 }
+                if (state.canClearTranslation) {
+                    ChapterSelectionActionButton(onClick = state.onClearTranslation) {
+                        Icon(
+                            painter = rememberSafePainter(R.drawable.ic_delete_translation),
+                            contentDescription = stringResource(R.string.clear_chapter_translation),
+                        )
+                    }
+                }
                 if (state.canCancelTranslation) {
                     ChapterSelectionActionButton(onClick = state.onCancelTranslation) {
                         Icon(
@@ -775,7 +784,7 @@ private fun ChapterSelectionTopBar(
                     ChapterSelectionActionButton(onClick = state.onDelete) {
                         Icon(
                             painter = rememberSafePainter(R.drawable.ic_delete),
-                            contentDescription = stringResource(R.string.delete),
+                            contentDescription = stringResource(R.string.delete_download),
                         )
                     }
                 }
@@ -823,6 +832,36 @@ private fun ChapterSelectionTopBar(
                                     onClick = {
                                         isMoreExpanded = false
                                         state.onBookmark()
+                                    },
+                                )
+                            }
+                            if (state.canTranslate) {
+                                CompactDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.translate_chapter)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = rememberSafePainter(R.drawable.ic_translate),
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        isMoreExpanded = false
+                                        state.onTranslate()
+                                    },
+                                )
+                            }
+                            if (state.canClearTranslation) {
+                                CompactDropdownMenuItem(
+                                    text = { Text(stringResource(R.string.clear_chapter_translation)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = rememberSafePainter(R.drawable.ic_delete_translation),
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        isMoreExpanded = false
+                                        state.onClearTranslation()
                                     },
                                 )
                             }

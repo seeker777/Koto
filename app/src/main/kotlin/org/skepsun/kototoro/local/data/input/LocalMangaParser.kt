@@ -486,6 +486,9 @@ class LocalContentParser {
 
     suspend fun getPages(chapter: ContentChapter): List<ContentPage> {
         uniFile?.let { file ->
+            // Deleted outside the app: no pages, not a "Can't open InputStream" dead end.
+            // The reader falls back to the chapter's source on an empty list.
+            if (!file.exists()) return emptyList()
             if (file.isFile && file.name?.endsWith(".txt", ignoreCase = true) == true) {
                 return listOf(ContentPage(chapter.id, file.uri.toString(), null, LocalNovelSource))
             }
@@ -625,9 +628,12 @@ class LocalContentParser {
         }
 
         val index = file.findFile(ENTRY_NAME_INDEX)
-            ?.openInputStream()
-            ?.bufferedReader()
-            ?.use { ContentIndex(it.readText()) }
+            ?.takeIf { it.exists() && it.isFile }
+            ?.let { indexFile ->
+                runCatching {
+                    indexFile.openInputStream().bufferedReader().use { ContentIndex(it.readText()) }
+                }.getOrNull()
+            }
             ?: createUniFileIndex(file, withDetails)
         val info = checkNotNull(index.getContentInfo()) { "Invalid $ENTRY_NAME_INDEX in ${file.uri}" }
         val localSource = when (info.source?.contentType) {

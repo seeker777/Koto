@@ -135,7 +135,6 @@ sealed interface ListFilterOption {
                     is org.skepsun.kototoro.mihon.model.MihonMangaSource -> unwrapped.displayName
                     is org.skepsun.kototoro.aniyomi.model.AniyomiAnimeSource -> unwrapped.displayName
                     is org.skepsun.kototoro.ireader.model.IReaderMangaSource -> unwrapped.displayName
-                    is org.skepsun.kototoro.cloudstream.model.CloudstreamSource -> unwrapped.displayName
                     is org.skepsun.kototoro.core.jsonsource.JsonContentSource -> unwrapped.displayName.ifBlank { unwrapped.name }
                     is org.skepsun.kototoro.core.jsonsource.JsonSourceListSource -> unwrapped.displayName.ifBlank { unwrapped.name }
                     else -> {

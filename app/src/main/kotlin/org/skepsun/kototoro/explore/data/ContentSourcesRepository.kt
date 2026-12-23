@@ -70,7 +70,6 @@ import org.skepsun.kototoro.core.model.LocalMangaSource
 import org.skepsun.kototoro.core.model.LocalNovelSource
 import org.skepsun.kototoro.core.model.LocalVideoSource
 import org.skepsun.kototoro.space.data.ContentTypeBackfill
-import org.skepsun.kototoro.sync.google.domain.SourceStateModifiedStore
 
 private const val BrowseSourcesTraceTag = "BrowseSourcesTrace"
 
@@ -99,10 +98,8 @@ class ContentSourcesRepository @Inject constructor(
     private val aniyomiExtensionManager: org.skepsun.kototoro.aniyomi.AniyomiExtensionManager,
     private val ireaderExtensionManager: org.skepsun.kototoro.ireader.IReaderExtensionManager,
     private val tsundokuExtensionManager: org.skepsun.kototoro.tsundoku.TsundokuExtensionManager,
-    private val cloudstreamRuntimeManager: org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager,
     private val sourceAvailabilityRepository: SourceAvailabilityRepository,
     private val contentTypeBackfill: ContentTypeBackfill,
-    private val sourceStateModifiedStore: SourceStateModifiedStore,
 ) {
 
     private val dao get() = db.getSourcesDao()
@@ -153,16 +150,14 @@ class ContentSourcesRepository @Inject constructor(
             combine(
                 observeJarParserSourceChanges(),
                 observeExternalExtensionChanges(),
-                cloudstreamRuntimeManager.sources,
-            ) { _, _, _ -> Unit }.collect {
+            ) { _, _ -> Unit }.collect {
                 traceBrowseSources {
                     "registry_change content=${org.skepsun.kototoro.core.extensions.GlobalExtensionManager.contentSources.value.size} " +
                         "manga=${org.skepsun.kototoro.core.extensions.GlobalExtensionManager.mangaSources.value.size} " +
                         "mihon=${mihonExtensionManager.installedExtensions.value.size} " +
                         "aniyomi=${aniyomiExtensionManager.installedExtensions.value.size} " +
                         "ireader=${ireaderExtensionManager.installedExtensions.value.size} " +
-                        "tsundoku=${tsundokuExtensionManager.installedExtensions.value.size} " +
-                        "cloudstream=${cloudstreamRuntimeManager.sources.value.size}"
+                        "tsundoku=${tsundokuExtensionManager.installedExtensions.value.size} "
                 }
                 cachedKotatsuSources.clear()
                 assimilateNewSources(force = true)
@@ -177,7 +172,6 @@ class ContentSourcesRepository @Inject constructor(
             org.skepsun.kototoro.core.extensions.GlobalExtensionManager.mangaSources.value.forEach {
                 set.add(cachedKotatsuSources.getOrPut(it.name) { org.skepsun.kototoro.core.parser.kotatsu.KotatsuParserSource(it) })
             }
-            cloudstreamRuntimeManager.sources.value.forEach { set.add(it) }
             return set
         }
 
@@ -187,8 +181,7 @@ class ContentSourcesRepository @Inject constructor(
         observeExternalExtensionChanges(),
         observeExternalSources(),
         jsonSourceManager.observeAllJsonSources(),
-        cloudstreamRuntimeManager.sources,
-    ) { _, _, external, json, _ ->
+    ) { _, _, external, json ->
         buildList {
             addAll(allContentSources)
             addAll(listOf(LocalMangaSource, LocalNovelSource, LocalVideoSource))
@@ -620,21 +613,6 @@ class ContentSourcesRepository @Inject constructor(
             result.addAll(filteredIReader)
         }
 
-        val shouldIncludeCloudstream = sourceTypes == null ||
-            org.skepsun.kototoro.core.jsonsource.SourceType.CLOUDSTREAM in sourceTypes
-
-        if (shouldIncludeCloudstream) {
-            val allCloudstream = cloudstreamRuntimeManager.sources.value
-            val disabledNames = if (!settings.isAllSourcesEnabled) dao.findAll().filter { !it.isEnabled }.mapToSet { it.source } else emptySet<String>()
-            val existingNames = result.mapToSet { it.name }
-            val filteredCloudstream = allCloudstream.filter { source ->
-                source.name !in existingNames &&
-                    (includeDisabledSources || if (isDisabledOnly) source.name in disabledNames else source.name !in disabledNames) &&
-                    (query.isNullOrEmpty() || source.displayName.contains(query, ignoreCase = true))
-            }
-            result.addAll(filteredCloudstream)
-        }
-
         if (locale != null) {
             result.retainAll { it.getLocale()?.language == locale }
         }
@@ -723,9 +701,8 @@ class ContentSourcesRepository @Inject constructor(
             combine(
                 observeJarParserSourceChanges(),
                 observeExternalExtensionChanges(),
-                cloudstreamRuntimeManager.sources,
                 observeLocks(),
-            ) { _, _, _, locks -> locks },
+            ) { _, _, locks -> locks },
         ) { skipNsfw, allEnabled, rows, jsonSummaries, locks ->
             computeSourceCounts(skipNsfw, allEnabled, rows, jsonSummaries, locks)
         }.flowOn(Dispatchers.Default)
@@ -1110,7 +1087,7 @@ class ContentSourcesRepository @Inject constructor(
         if (jsonOff.isNotEmpty()) jsonSourceManager.toggleSourcesBatch(jsonOff, false)
         val nativeLocks = locks.filterKeys { !it.startsWith("JSON_") }
         if (nativeLocks.isNotEmpty()) {
-            sourceStateModifiedStore.withLocalChanges(db, nativeLocks.keys) {
+            run {
                 for ((name, enabled) in nativeLocks) dao.setEnabled(name, enabled, BuildConfig.VERSION_CODE)
             }
         }
@@ -1151,7 +1128,7 @@ class ContentSourcesRepository @Inject constructor(
 
         // Rows must exist before the UPDATEs below; done outside withLocalChanges to avoid re-entering it.
         assimilateNewSources(force = true)
-        sourceStateModifiedStore.withLocalChanges(db) {
+        run {
             for (name in nativeSourcesToEnable) dao.setEnabled(name, true, BuildConfig.VERSION_CODE)
             for (name in nativeSourcesToDisable) dao.setEnabled(name, false, BuildConfig.VERSION_CODE)
         }
@@ -1165,7 +1142,7 @@ class ContentSourcesRepository @Inject constructor(
     }
 
     suspend fun setPositions(sources: List<ContentSource>) {
-        sourceStateModifiedStore.withLocalChanges(db) {
+        run {
             val existing = dao.findAll()
             var nextKey = (existing.maxOfOrNull { it.sortKey } ?: -1) + 1
             dao.insertIfAbsent(sources.distinctBy { it.name }.map { source ->
@@ -1189,7 +1166,7 @@ class ContentSourcesRepository @Inject constructor(
     }
 
     suspend fun setSourceSortKey(source: String, sortKey: Int) {
-        sourceStateModifiedStore.withLocalChanges(db, setOf(source)) {
+        run {
             dao.setSortKey(source, sortKey)
         }
     }
@@ -1199,7 +1176,7 @@ class ContentSourcesRepository @Inject constructor(
      * then every other row in its existing order.
      */
     suspend fun applySourceOrder(leading: List<String>) {
-        sourceStateModifiedStore.withLocalChanges(db) {
+        run {
             val existing = dao.findAll().sortedBy { it.sortKey }.map { it.source }
             val known = existing.toHashSet()
             val head = leading.distinct().filter { it in known }
@@ -1366,7 +1343,7 @@ class ContentSourcesRepository @Inject constructor(
         }
 
         if (nativeSources.isNotEmpty()) {
-            sourceStateModifiedStore.withLocalChanges(db, nativeSources.toSet()) {
+            run {
                 for (name in nativeSources) {
                     dao.setEnabled(name, isEnabled, BuildConfig.VERSION_CODE)
                 }
@@ -1396,7 +1373,7 @@ class ContentSourcesRepository @Inject constructor(
 
         if (nativeOn.isNotEmpty() || nativeOff.isNotEmpty()) {
             assimilateNewSources(force = true)
-            sourceStateModifiedStore.withLocalChanges(db) {
+            run {
                 for (name in nativeOn) dao.setEnabled(name, true, BuildConfig.VERSION_CODE)
                 for (name in nativeOff) dao.setEnabled(name, false, BuildConfig.VERSION_CODE)
             }
@@ -1449,7 +1426,7 @@ class ContentSourcesRepository @Inject constructor(
         }
 
         if (nativeSources.isNotEmpty()) {
-            sourceStateModifiedStore.withLocalChanges(db, nativeSources.toSet()) {
+            run {
                 for (name in nativeSources) {
                     dao.setPinned(name, isPinned, BuildConfig.VERSION_CODE)
                 }
@@ -1634,7 +1611,6 @@ class ContentSourcesRepository @Inject constructor(
         org.skepsun.kototoro.core.extensions.GlobalExtensionManager.mangaSources.value.find { it.name == this }?.let {
             return cachedKotatsuSources.getOrPut(it.name) { org.skepsun.kototoro.core.parser.kotatsu.KotatsuParserSource(it) }
         }
-        cloudstreamRuntimeManager.findSourceByName(this)?.let { return it }
 
         // Try Mihon sources
         if (startsWith("MIHON_")) {

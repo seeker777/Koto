@@ -131,9 +131,7 @@ class ReaderPageTranslationGlossaryTest {
             every { readerTranslationApiModel } returns "test-model"
             every { readerTranslationApiKey } returns "test-key"
             every { readerTranslationApiCustomHeaders } returns ""
-            every { readerTranslationRetryEnabled } returns false
             every { isReaderTranslationQualityFilterEnabled } returns true
-            every { remoteTranslationConsentedEndpoints } returns setOf("CUSTOM|translation.invalid")
         }
         val textCache = mockk<ReaderTranslationTextCache> {
             every { this@mockk[any()] } answers { cacheStore[firstArg()] }

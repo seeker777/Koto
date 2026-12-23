@@ -16,7 +16,6 @@ import org.skepsun.kototoro.extensions.repo.ExtensionRepoNotAnIndexException
 import org.skepsun.kototoro.BuildConfig
 import org.skepsun.kototoro.R
 import org.skepsun.kototoro.backups.domain.BackupPayloadGuard
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamMissingNewPipeException
 import org.skepsun.kototoro.core.exceptions.BadBackupFormatException
 import org.skepsun.kototoro.core.exceptions.CaughtException
 import org.skepsun.kototoro.core.exceptions.CloudFlareBlockedException
@@ -94,7 +93,6 @@ private fun Throwable.getDisplayMessageOrNull(resources: Resources): String? = w
     is CloudFlareProtectedException -> resources.getString(R.string.captcha_required_message)
     is CloudFlareBlockedException -> resources.getString(R.string.blocked_by_server_message)
     is ExtensionRepoNotAnIndexException -> resources.getString(R.string.extension_repo_not_an_index_message)
-    is CloudstreamMissingNewPipeException -> resources.getString(R.string.cloudstream_newpipe_required)
     is ActivityNotFoundException,
     is UnsupportedOperationException,
         -> resources.getString(R.string.operation_not_supported)

@@ -31,7 +31,6 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import dagger.hilt.android.EntryPointAccessors
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.cloudstream.model.CloudstreamSource
 import org.skepsun.kototoro.core.BaseApp
 import org.skepsun.kototoro.core.db.entity.JsonSourceEntity
 import org.skepsun.kototoro.core.exceptions.resolve.CaptchaHandler.Companion.suppressCaptchaErrors
@@ -39,7 +38,6 @@ import org.skepsun.kototoro.core.jsonsource.JsonSourceListSource
 import org.skepsun.kototoro.core.model.getLocale
 import org.skepsun.kototoro.core.model.getOriginLabel
 import org.skepsun.kototoro.core.model.getTitle
-import org.skepsun.kototoro.core.BaseAppHolder
 import org.skepsun.kototoro.core.jsonsource.JsonContentSource
 import org.skepsun.kototoro.core.parser.favicon.faviconUri
 import org.skepsun.kototoro.core.extensions.PluginContentSource
@@ -57,7 +55,6 @@ private data class ContentSourceResolutionSnapshot(
     val aniyomiChanges: Int,
     val ireaderChanges: Int,
     val tsundokuChanges: Int,
-    val cloudstreamSources: Map<String, CloudstreamSource>,
     val jsonSources: Map<String, JsonSourceEntity>,
     /** sourceKey -> display name for sources whose extension is gone (e.g. imported backups). */
     val originNames: Map<String, String> = emptyMap(),
@@ -83,10 +80,6 @@ fun ContentSourceResolutionProvider(content: @Composable () -> Unit) {
     val aniyomiChanges by entryPoint.aniyomiExtensionManager().changes.collectAsStateWithLifecycle()
     val ireaderChanges by entryPoint.ireaderExtensionManager().changes.collectAsStateWithLifecycle()
     val tsundokuChanges by entryPoint.tsundokuExtensionManager().changes.collectAsStateWithLifecycle()
-    val cloudstreamSources by entryPoint.cloudstreamRuntimeManager().sources.collectAsStateWithLifecycle()
-    val cloudstreamSourcesByName = remember(cloudstreamSources) {
-        cloudstreamSources.associateBy { it.name }
-    }
     val jsonSourceEntities by entryPoint.jsonSourceManager()
         .observeAllJsonSources()
         .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -107,7 +100,6 @@ fun ContentSourceResolutionProvider(content: @Composable () -> Unit) {
         aniyomiChanges,
         ireaderChanges,
         tsundokuChanges,
-        cloudstreamSourcesByName,
         jsonSources,
         originNamesMap,
     ) {
@@ -116,7 +108,6 @@ fun ContentSourceResolutionProvider(content: @Composable () -> Unit) {
             aniyomiChanges = aniyomiChanges,
             ireaderChanges = ireaderChanges,
             tsundokuChanges = tsundokuChanges,
-            cloudstreamSources = cloudstreamSourcesByName,
             jsonSources = jsonSources,
             originNames = originNamesMap,
         )
@@ -140,9 +131,6 @@ fun rememberResolvedContentSource(source: ContentSource): ContentSource {
     }
     val context = LocalContext.current
     val sharedSnapshot = LocalContentSourceResolutionSnapshot.current
-    if (name.startsWith("CLOUDSTREAM_") && sharedSnapshot != null) {
-        return sharedSnapshot.cloudstreamSources[name] ?: source
-    }
     val entryPoint = remember(context) {
         EntryPointAccessors.fromApplication(
             context.applicationContext,
@@ -552,7 +540,6 @@ private fun resolveDynamicContentSource(
     source.name.startsWith("ANIYOMI_") -> entryPoint.aniyomiExtensionManager().getAniyomiAnimeSourceByName(source.name)
     source.name.startsWith("IREADER_") -> entryPoint.ireaderExtensionManager().getIReaderMangaSourceByName(source.name)
     source.name.startsWith("TSUNDOKU_") -> entryPoint.tsundokuExtensionManager().resolveSource(source.name)
-    source.name.startsWith("CLOUDSTREAM_") -> BaseAppHolder.get()?.findSourceByName(source.name)
     else -> null
 }
 

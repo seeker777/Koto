@@ -40,10 +40,6 @@ import dagger.assisted.AssistedFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.community.domain.CommunitySuggestionsRepository
-import org.skepsun.kototoro.community.domain.CommunityMedium
-import org.skepsun.kototoro.community.domain.CommunityRepository
-import org.skepsun.kototoro.community.domain.CommunityRecommendations
 import org.skepsun.kototoro.core.exceptions.CloudFlareException
 import org.skepsun.kototoro.core.exceptions.resolve.CaptchaHandler
 import org.skepsun.kototoro.core.model.GlobalTagBlacklist
@@ -109,7 +105,6 @@ class SuggestionsWorker @AssistedInject constructor(
     private val workManager: WorkManager,
     private val mangaRepositoryFactory: ContentRepository.Factory,
     private val sourcesRepository: ContentSourcesRepository,
-    private val communitySuggestions: CommunitySuggestionsRepository,
 ) : CoroutineWorker(appContext, params) {
 
     private val notificationManager by lazy { NotificationManagerCompat.from(appContext) }
@@ -163,7 +158,7 @@ class SuggestionsWorker @AssistedInject constructor(
             .setOngoing(false)
             .setSilent(true)
             .setProgress(0, 0, true)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setForegroundServiceBehavior(
                 if (TAG_ONESHOT in tags) {
                     NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE
@@ -236,16 +231,8 @@ class SuggestionsWorker @AssistedInject constructor(
         val candidates = rawResults.filterNot { it.item in globalTagBlacklist || it.item.id in stored }
         val excludedSources = appSettings.suggestionsExcludedSources
         val preferredSources = appSettings.suggestionsPreferredSources - excludedSources
-        val community = if (!append && appSettings.isCommunityEnabled) {
-            communityCandidates(library, sources, preferredSources, candidates.map { it.item }) { item ->
-                item.isAllowedSuggestion(excludedSources, excludeNsfw = true) &&
-                    item !in tagsBlacklist && item !in globalTagBlacklist &&
-                    !profile.knows(item.id, listOf(item.title) + item.altTitles)
-            }
-        } else emptyList()
-        val allCandidates = candidates + community
-        val ratings = communitySuggestions.cachedRatings(allCandidates.map { it.item })
-        val suggestions = rankSuggestions(
+        val allCandidates = candidates
+                val suggestions = rankSuggestions(
             candidates = allCandidates,
             profile = profile,
             id = { it.id },
@@ -260,8 +247,7 @@ class SuggestionsWorker @AssistedInject constructor(
             weighSources = appSettings.isSuggestionsWeighSourcesByUse,
             limits = if (append) SuggestionLimits(maxResults = APPEND_BATCH) else SuggestionLimits(),
             quality = { item ->
-                val rating = ratings[item.id]
-                SuggestionQuality.of(item.rating, rating?.score, rating?.weight)
+                SuggestionQuality.of(item.rating, null, null)
             },
         ).map { ContentSuggestion(it.item, it.relevance, it.direction, it.reason) }
         if (append) {
@@ -315,39 +301,6 @@ class SuggestionsWorker @AssistedInject constructor(
         return suggestions.size
     }
 
-    private suspend fun communityCandidates(
-        library: List<LibraryWork>,
-        sources: List<ContentSource>,
-        preferredSources: Set<String>,
-        current: List<Content>,
-        eligible: (Content) -> Boolean,
-    ): List<SuggestionCandidate<Content>> {
-        val targets = withTimeoutOrNull(10_000L) {
-            runCatchingCancellable { communitySuggestions.suggestionTargets(library) }.getOrDefault(emptyList())
-        }.orEmpty()
-        if (targets.isEmpty()) return emptyList()
-        val enabled = sourcesRepository.getEnabledSources().mapTo(HashSet()) { it.name }
-        val used = library.mapNotNullTo(HashSet()) { it.source }
-        val orderedSources = sources.filter { it.name in enabled && !it.isNsfw() }
-            .sortedWith(compareByDescending<ContentSource> { it.name in preferredSources }
-                .thenByDescending { it.name in used })
-            .groupBy { CommunityMedium.of(it.getContentType().name) }
-        val cached = (current + suggestionRepository.observeAll().first()).groupBy { it.source.name }
-        return CommunityRecommendations.resolve(
-            targets = targets,
-            sources = orderedSources,
-            cached = { cached[it.name].orEmpty() },
-            search = { source, title ->
-                runCatchingCancellable {
-                    mangaRepositoryFactory.create(source).getList(0, null, ContentListFilter(query = title))
-                }.getOrDefault(emptyList())
-            },
-            titles = { listOf(it.title) + it.altTitles },
-            eligible = { source, item -> item.source.name == source.name && item.title.isNotBlank() &&
-                (item.url.isNotBlank() || item.publicUrl.isNotBlank()) && eligible(item) },
-            fold = CommunityRepository.Companion::fold,
-        )
-    }
 
     private suspend fun getSources(): List<ContentSource> {
         val sources = if (appSettings.isSuggestionsIncludeDisabledSources) {
@@ -472,7 +425,7 @@ class SuggestionsWorker @AssistedInject constructor(
                         .build(),
                 ).toBitmapOrNull(),
             )
-            setSmallIcon(R.drawable.ic_stat_suggestion)
+            setSmallIcon(R.drawable.koto_ic_stat)
             val description = manga.description?.parseAsHtml(HtmlCompat.FROM_HTML_MODE_COMPACT)?.sanitize()
             if (!description.isNullOrBlank()) {
                 val style = NotificationCompat.BigTextStyle()

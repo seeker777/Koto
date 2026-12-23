@@ -128,7 +128,6 @@ def verifyUiStrings = tasks.register('verifyUiStrings') {
     def sources = files(
         fileTree('src/commonMain/kotlin') { include '**/*.kt' },
         fileTree(rootProject.file('app/src/main/kotlin')) { include '**/*.kt' },
-        fileTree(rootProject.file('desktop-app/src/main/kotlin')) { include '**/*.kt' },
     )
     def catalogs = fileTree(rootProject.file('app/src/main/res')) { include 'values*/strings*.xml', 'values*/arrays.xml' }
     // The parser's own content types, each of which the shared title table derives a resource name from.

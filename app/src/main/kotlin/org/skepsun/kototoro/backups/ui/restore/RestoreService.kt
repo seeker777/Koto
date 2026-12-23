@@ -32,7 +32,6 @@ import org.skepsun.kototoro.core.util.ext.printStackTraceDebug
 import org.skepsun.kototoro.core.util.ext.toUriOrNull
 import org.skepsun.kototoro.core.util.ext.withPartialWakeLock
 import org.skepsun.kototoro.core.util.progress.Progress
-import org.skepsun.kototoro.sync.google.data.GoogleDriveSyncSettings
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.FileInputStream
@@ -54,8 +53,6 @@ class RestoreService : BaseBackupRestoreService() {
     @Inject
     lateinit var settings: AppSettings
 
-    @Inject
-    lateinit var googleDriveSyncSettings: GoogleDriveSyncSettings
 
     override suspend fun IntentJobContext.processIntent(intent: Intent) {
         val notification = buildNotification(Progress.INDETERMINATE)
@@ -71,7 +68,6 @@ class RestoreService : BaseBackupRestoreService() {
             ?.let(BackupRepository.RestoreMode::valueOf)
         var sections: Set<BackupSection> = requestedSections
         powerManager.withPartialWakeLock(TAG) {
-            val wasGoogleDriveSyncEnabled = googleDriveSyncSettings.isSignedIn && googleDriveSyncSettings.isSyncEnabled
             val progress = MutableStateFlow(Progress.INDETERMINATE)
             val progressUpdateJob = if (checkNotificationPermission(CHANNEL_ID)) {
                 launch {
@@ -105,9 +101,6 @@ class RestoreService : BaseBackupRestoreService() {
                 }
             } finally {
                 if (tempFile.exists()) tempFile.delete()
-                if (wasGoogleDriveSyncEnabled) {
-                    disableWebDavSync()
-                }
             }
             if (restoreResult.resumedSections > 0) {
                 Log.i(TAG, "restore resumed from " + restoreResult.resumedSections + " already-restored sections")
@@ -174,7 +167,7 @@ class RestoreService : BaseBackupRestoreService() {
                     getString(R.string.fraction_pattern, progress.progress, progress.total)
                 },
             )
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .addAction(

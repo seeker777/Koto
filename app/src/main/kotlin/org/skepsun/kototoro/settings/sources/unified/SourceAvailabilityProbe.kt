@@ -1,7 +1,6 @@
 package org.skepsun.kototoro.settings.sources.unified
 
 import kotlinx.coroutines.withTimeoutOrNull
-import org.skepsun.kototoro.cloudstream.model.CloudstreamSource
 import org.skepsun.kototoro.core.model.ContentSourceAvailability
 import org.skepsun.kototoro.core.parser.ContentRepository
 import org.skepsun.kototoro.explore.data.classifyAvailability
@@ -21,10 +20,6 @@ internal suspend fun probeSourceAvailability(
     createRepository: () -> ContentRepository,
     timeoutMs: Long = 45_000L,
 ): SourceTestOutcome {
-    // A missing homepage says nothing about a provider's ability to search or load content.
-    if (source is CloudstreamSource && !source.api.hasMainPage) {
-        return SourceTestOutcome(ContentSourceAvailability.UNKNOWN)
-    }
     val result = source.runCatchingCancellable {
         withTimeoutOrNull(timeoutMs) {
             val repository = createRepository()

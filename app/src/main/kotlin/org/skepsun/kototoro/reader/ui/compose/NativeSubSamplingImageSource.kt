@@ -48,21 +48,18 @@ private class NativeImageRegionDecoder(
     private val uri: Uri,
 ) : ImageRegionDecoder {
 
-    private val release = DeferredDecoderRelease(release = decoder::recycle)
-
     override val imageSize = IntSize(decoder.width, decoder.height)
 
     override suspend fun decodeRegion(
         region: IntRect,
         sampleSize: Int,
     ): ImageRegionDecoder.DecodeResult = withContext(Dispatchers.IO) {
-        val bitmap = release.decode {
-            try {
-                decoder.decode(region.toAndroidRect(), sampleSize.coerceAtLeast(1))
-            } catch (error: Exception) {
-                throw IOException("Mihon image decoder failed for $uri region $region", error)
-            }
-        } ?: throw IOException("Mihon image decoder returned null for $uri region $region")
+        val bitmap = try {
+            decoder.decode(region.toAndroidRect(), sampleSize.coerceAtLeast(1))
+        } catch (error: Exception) {
+            throw IOException("Mihon image decoder failed for $uri region $region", error)
+        }
+            ?: throw IOException("Mihon image decoder returned null for $uri region $region")
         bitmap.prepareToDraw()
         ImageRegionDecoder.DecodeResult(
             painter = BitmapPainter(bitmap.asImageBitmap()),
@@ -70,7 +67,7 @@ private class NativeImageRegionDecoder(
         )
     }
 
-    override fun close() = release.close()
+    override fun close() = decoder.recycle()
 }
 
 private inline fun <T> withUriInputStream(

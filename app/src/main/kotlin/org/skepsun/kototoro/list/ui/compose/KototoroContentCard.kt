@@ -1244,7 +1244,7 @@ internal fun rememberContentCoverRequest(
     manga: org.skepsun.kototoro.parsers.model.Content,
     allowCrossfade: Boolean = true,
 ): ImageRequest? {
-    return remember(context, coverUrl, manga.id, manga.source, allowCrossfade) {
+    return remember(context, coverUrl, manga.id, manga.source) {
         buildContentCoverRequest(
             context = context,
             coverUrl = coverUrl,

@@ -19,9 +19,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.exifinterface.media.ExifInterface
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.saket.telephoto.subsamplingimage.SubSamplingImageSource
 import me.saket.telephoto.subsamplingimage.internal.ImageRegionDecoder
@@ -86,10 +84,8 @@ private class ZipImageRegionDecoder(
         sampleSize: Int,
     ): ImageRegionDecoder.DecodeResult = withContext(Dispatchers.IO) {
         decoderLock.read {
-            coroutineContext.ensureActive()
             if (decoder.isRecycled) {
-                // Telephoto may dispose the decoder before its queued tiles are cancelled.
-                throw CancellationException("ZIP image decoder closed before decoding a tile")
+                throw IOException("Cannot decode a region after the ZIP image decoder was closed")
             }
             val rawRegion = region.toRawImageRegion()
             val options = BitmapFactory.Options().apply {

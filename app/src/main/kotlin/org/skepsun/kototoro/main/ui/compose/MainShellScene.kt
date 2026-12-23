@@ -103,7 +103,6 @@ import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import org.skepsun.kototoro.core.ui.theme.LocalInterfaceStyle
 import org.skepsun.kototoro.core.prefs.AppSettings
-import org.skepsun.kototoro.core.prefs.ExplorePage
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import org.skepsun.kototoro.core.prefs.InterfaceStyle
@@ -738,78 +737,20 @@ internal fun BrowseTopLevelRouteContent(
 ) {
     val exploreViewModel = spaceBoundHiltViewModel<org.skepsun.kototoro.explore.ui.ExploreViewModel>("explore")
     val discoverViewModel = spaceBoundHiltViewModel<org.skepsun.kototoro.discover.ui.DiscoverViewModel>("discover")
-    val discoveryFeedViewModel = hiltViewModel<org.skepsun.kototoro.explore.ui.DiscoveryFeedViewModel>()
     val selectedGroupTab by exploreViewModel.currentGroupTab.collectAsStateWithLifecycle()
     val selectedSourceTags by exploreViewModel.currentSourceTags.collectAsStateWithLifecycle()
     val isEmptySourcesHidden by exploreViewModel.isEmptySourcesHidden.collectAsStateWithLifecycle()
-    val discoveryFeedUiState by discoveryFeedViewModel.uiState.collectAsStateWithLifecycle()
-    val discoveryFeedSources by discoveryFeedViewModel.availableSources.collectAsStateWithLifecycle()
-    val discoveryFeedSourcesByName = remember(discoveryFeedSources) {
-        discoveryFeedSources.associateBy { it.name }
-    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val settings = remember(context.applicationContext) {
         AppSettings(context.applicationContext)
     }
-    val savedExplorePage by settings.observeAsState(
-        AppSettings.KEY_EXPLORE_PAGE,
-    ) { explorePage }
-    val explorePagerState = rememberPagerState(initialPage = savedExplorePage.ordinal) { ExplorePage.entries.size }
-    // The top bar follows the page under the finger; loading, cancelling and saving wait for it to settle.
-    val selectedExplorePage = explorePageAt(explorePagerState.currentPage)
-    val settledExplorePage = explorePageAt(explorePagerState.settledPage)
-    val browseGridScale by settings.observeAsState(
-        AppSettings.KEY_GRID_SIZE,
-        AppSettings.gridSizeKeyOf(org.skepsun.kototoro.list.ui.ListDisplaySection.BROWSE),
-    ) {
-        gridSizeOf(org.skepsun.kototoro.list.ui.ListDisplaySection.BROWSE) / 100f
-    }
-    val discoveryPosterStyle = remember(browseGridScale) {
-        org.skepsun.kototoro.core.ui.compose.compactPosterRailCardStyle(browseGridScale)
-    }
-    val discoveryCardUiPrefs = org.skepsun.kototoro.list.ui.compose.rememberContentCardUiPrefs(settings)
 
     val coroutineScope = rememberCoroutineScope()
     var sourceOrder by remember { mutableStateOf<List<org.skepsun.kototoro.core.ui.compose.ReorderItem>?>(null) }
     var loadingOrder by remember { mutableStateOf(false) }
     var sourceSelectionTopBarState by remember { mutableStateOf<ExploreSourceSelectionTopBarState?>(null) }
-    var showManageFeedRowsSheet by rememberSaveable { mutableStateOf(false) }
-    var showFeedRowEditorSheet by rememberSaveable { mutableStateOf(false) }
-    var editingFeedRowId by rememberSaveable { mutableStateOf<String?>(null) }
-    val editingFeedRow = remember(editingFeedRowId, discoveryFeedUiState.allRows) {
-        editingFeedRowId?.let { id -> discoveryFeedUiState.allRows.firstOrNull { it.id == id } }
-    }
 
-    // Cancel in-flight Discovery Feed requests when switching away from Discovery or leaving Explore.
-    LaunchedEffect(settledExplorePage, discoveryFeedViewModel) {
-        if (settledExplorePage != ExplorePage.DISCOVERY) {
-            discoveryFeedViewModel.cancelInFlightLoads()
-            discoveryFeedViewModel.clearSelection()
-        } else {
-            sourceSelectionTopBarState = null
-        }
-        explorePageToPersist(explorePagerState.settledPage, settings.explorePage)?.let { settings.explorePage = it }
-    }
-    // The setting can also change elsewhere (backup restore); follow it while the pager is idle.
-    LaunchedEffect(savedExplorePage) {
-        if (!explorePagerState.isScrollInProgress && explorePagerState.settledPage != savedExplorePage.ordinal) {
-            explorePagerState.scrollToPage(savedExplorePage.ordinal)
-        }
-    }
-
-    DisposableEffect(discoveryFeedViewModel, lifecycleOwner) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                discoveryFeedViewModel.cancelInFlightLoads()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            discoveryFeedViewModel.cancelInFlightLoads()
-        }
-    }
 
     sourceOrder?.let { items ->
         org.skepsun.kototoro.core.ui.compose.ReorderDialog(
@@ -819,149 +760,9 @@ internal fun BrowseTopLevelRouteContent(
         )
     }
 
-    if (showManageFeedRowsSheet) {
-        org.skepsun.kototoro.explore.ui.compose.DiscoveryFeedManageRowsSheet(
-            rows = discoveryFeedUiState.allRows,
-            sourcesByName = discoveryFeedSourcesByName,
-            onDismissRequest = { showManageFeedRowsSheet = false },
-            onAddRowClick = {
-                showManageFeedRowsSheet = false
-                editingFeedRowId = null
-                showFeedRowEditorSheet = true
-            },
-            onEditRowClick = { row ->
-                showManageFeedRowsSheet = false
-                editingFeedRowId = row.id
-                showFeedRowEditorSheet = true
-            },
-            onMoveRowUp = discoveryFeedViewModel::moveRowUp,
-            onMoveRowDown = discoveryFeedViewModel::moveRowDown,
-            onToggleRowHidden = discoveryFeedViewModel::toggleRowHidden,
-            onDeleteRow = discoveryFeedViewModel::deleteRow,
-        )
-    }
 
-    if (showFeedRowEditorSheet) {
-        org.skepsun.kototoro.explore.ui.compose.DiscoveryFeedRowEditorSheet(
-            editingRow = editingFeedRow,
-            availableSources = discoveryFeedSources,
-            loadSavedFilters = discoveryFeedViewModel::getSavedFilters,
-            createFilterCoordinator = discoveryFeedViewModel::createFilterCoordinator,
-            onDismissRequest = {
-                showFeedRowEditorSheet = false
-                editingFeedRowId = null
-            },
-            onSave = { sourceName, displayName, savedFilterId, query, customFilter, filterSortOrder ->
-                val targetRow = editingFeedRow
-                if (targetRow == null) {
-                    discoveryFeedViewModel.addRow(
-                        sourceName = sourceName,
-                        displayName = displayName,
-                        savedFilterId = savedFilterId,
-                        query = query,
-                        customFilter = customFilter,
-                        filterSortOrder = filterSortOrder,
-                    )
-                } else {
-                    discoveryFeedViewModel.updateRow(
-                        rowId = targetRow.id,
-                        displayName = displayName,
-                        savedFilterId = savedFilterId,
-                        query = query,
-                        sourceName = sourceName,
-                        customFilter = customFilter,
-                        filterSortOrder = filterSortOrder,
-                    )
-                }
-                showFeedRowEditorSheet = false
-                editingFeedRowId = null
-            },
-        )
-    }
 
-    val feedSelectionTopBarState = org.skepsun.kototoro.explore.ui.compose.discoveryFeedSelectionTopBarState(
-        uiState = discoveryFeedUiState,
-        onClearSelection = discoveryFeedViewModel::clearSelection,
-        onActionClick = { action ->
-            when (action) {
-                SelectionAction.SELECT_ALL -> discoveryFeedViewModel.selectAllInCurrentRow()
-                SelectionAction.FAVOURITE -> coroutineScope.launch {
-                    val plan = discoveryFeedViewModel.planBulkAddToLibrary()
-                    if (plan.toAdd.isEmpty()) {
-                        org.skepsun.kototoro.explore.ui.compose.discoveryFeedBulkAddPlanMessage(plan)?.let { message ->
-                            android.widget.Toast.makeText(
-                                context,
-                                context.getString(message.resId, *message.args.toTypedArray()),
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                        discoveryFeedViewModel.clearSelection()
-                        return@launch
-                    }
-                    appRouter.showFavoriteDialog(plan.toAdd) {
-                        coroutineScope.launch {
-                            val result = discoveryFeedViewModel.completeBulkAddToLibrary(plan)
-                            org.skepsun.kototoro.explore.ui.compose.discoveryFeedBulkAddResultMessage(result)
-                                ?.let { message ->
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        context.getString(message.resId, *message.args.toTypedArray()),
-                                        android.widget.Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                        }
-                    }
-                }
-                else -> Unit
-            }
-        },
-    )
 
-    val sourcesPageLabel = stringResource(org.skepsun.kototoro.R.string.explore_page_sources)
-    val discoveryPageLabel = stringResource(org.skepsun.kototoro.R.string.explore_page_discovery)
-    val segmentedSwitcherState = remember(
-        selectedExplorePage,
-        sourcesPageLabel,
-        discoveryPageLabel,
-    ) {
-        TopBarSegmentedSwitcherState(
-            items = listOf(
-                TopBarSegmentedSwitcherItem(
-                    id = org.skepsun.kototoro.core.prefs.ExplorePage.SOURCES.name,
-                    title = sourcesPageLabel,
-                    iconRes = org.skepsun.kototoro.R.drawable.ic_manga_source,
-                ),
-                TopBarSegmentedSwitcherItem(
-                    id = org.skepsun.kototoro.core.prefs.ExplorePage.DISCOVERY.name,
-                    title = discoveryPageLabel,
-                    iconRes = org.skepsun.kototoro.R.drawable.ic_explore_normal,
-                ),
-            ),
-            selectedItemId = exploreSwitcherSelectedId(explorePagerState.currentPage),
-            selectionPosition = { explorePagerState.currentPage + explorePagerState.currentPageOffsetFraction },
-            onItemSelected = { selectedId ->
-                explorePagerTargetFor(selectedId, explorePagerState.targetPage)?.let { page ->
-                    coroutineScope.launch { explorePagerState.animateScrollToPage(page) }
-                }
-            },
-            hideSourceFilters = selectedExplorePage == org.skepsun.kototoro.core.prefs.ExplorePage.DISCOVERY,
-            leadingExtraActions = if (selectedExplorePage == org.skepsun.kototoro.core.prefs.ExplorePage.DISCOVERY) {
-                listOf(
-                    TopBarSegmentedAction(
-                        id = "discovery_add_row",
-                        iconRes = org.skepsun.kototoro.R.drawable.ic_add,
-                        contentDescriptionRes = org.skepsun.kototoro.R.string.discovery_feed_add_row,
-                        onClick = {
-                            editingFeedRowId = null
-                            showFeedRowEditorSheet = true
-                        },
-                    ),
-                )
-            } else {
-                emptyList()
-            },
-        )
-    }
 
     // Read during composition: a read inside SideEffect does not subscribe, and the pager's own read sits in a
     // child scope, so a long-press selection would never re-report the top bar.
@@ -971,12 +772,8 @@ internal fun BrowseTopLevelRouteContent(
             RouteScopedTopBarOverrideState(
                 ownerRoute = ownerRoute,
                 state = LayeredTopBarOverrideState(
-                    segmentedSwitcherState = segmentedSwitcherState,
-                    contextualOverrideState = if (selectedExplorePage == org.skepsun.kototoro.core.prefs.ExplorePage.SOURCES) {
-                        currentSourceSelectionTopBarState
-                    } else {
-                        feedSelectionTopBarState
-                    },
+                    segmentedSwitcherState = null,
+                    contextualOverrideState = currentSourceSelectionTopBarState,
                     keepTopBarPinned = true,
                 ),
             ),
@@ -993,80 +790,45 @@ internal fun BrowseTopLevelRouteContent(
         ownerRoute,
         exploreViewModel,
         isEmptySourcesHidden,
-        selectedExplorePage,
-        discoveryFeedUiState.hideInLibrary,
     ) {
-        val actions = if (selectedExplorePage == org.skepsun.kototoro.core.prefs.ExplorePage.DISCOVERY) {
-            listOf(
-                KototoroTopBarMenuAction(
-                    org.skepsun.kototoro.R.string.discovery_feed_add_row,
-                    org.skepsun.kototoro.R.drawable.ic_add,
-                ) {
-                    editingFeedRowId = null
-                    showFeedRowEditorSheet = true
-                },
-                KototoroTopBarMenuAction(
-                    org.skepsun.kototoro.R.string.discovery_feed_manage_rows,
-                    org.skepsun.kototoro.R.drawable.ic_reorder_handle,
-                ) {
-                    showManageFeedRowsSheet = true
-                },
-                if (discoveryFeedUiState.hideInLibrary) {
-                    KototoroTopBarMenuAction(
-                        org.skepsun.kototoro.R.string.discovery_feed_show_in_library,
-                        org.skepsun.kototoro.R.drawable.ic_eye,
-                    ) {
-                        discoveryFeedViewModel.setHideInLibrary(false)
-                    }
-                } else {
-                    KototoroTopBarMenuAction(
-                        org.skepsun.kototoro.R.string.discovery_feed_hide_in_library,
-                        org.skepsun.kototoro.R.drawable.ic_eye_off,
-                    ) {
-                        discoveryFeedViewModel.setHideInLibrary(true)
-                    }
-                },
-            )
-        } else {
-            listOf(
-                KototoroTopBarMenuAction(
-                    org.skepsun.kototoro.R.string.reorder,
-                    org.skepsun.kototoro.R.drawable.ic_reorder_handle,
-                ) {
-                    if (!loadingOrder) {
-                        loadingOrder = true
-                        coroutineScope.launch {
-                            try {
-                                sourceOrder = exploreViewModel.loadSourceOrder()
-                            } catch (e: kotlinx.coroutines.CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                // ignore
-                            } finally {
-                                loadingOrder = false
-                            }
+        val actions = listOf(
+            KototoroTopBarMenuAction(
+                org.skepsun.kototoro.R.string.reorder,
+                org.skepsun.kototoro.R.drawable.ic_reorder_handle,
+            ) {
+                if (!loadingOrder) {
+                    loadingOrder = true
+                    coroutineScope.launch {
+                        try {
+                            sourceOrder = exploreViewModel.loadSourceOrder()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // ignore
+                        } finally {
+                            loadingOrder = false
                         }
                     }
+                }
+            },
+            // No "manage sources" action here: the menu's own "Extension management" entry
+            // already opens that page, and a second row with another name for it only made
+            // the menu longer.
+            KototoroTopBarMenuAction(
+                if (isEmptySourcesHidden) {
+                    org.skepsun.kototoro.R.string.show_empty_sources
+                } else {
+                    org.skepsun.kototoro.R.string.hide_empty_sources
                 },
-                // No "manage sources" action here: the menu's own "Extension management" entry
-                // already opens that page, and a second row with another name for it only made
-                // the menu longer.
-                KototoroTopBarMenuAction(
-                    if (isEmptySourcesHidden) {
-                        org.skepsun.kototoro.R.string.show_empty_sources
-                    } else {
-                        org.skepsun.kototoro.R.string.hide_empty_sources
-                    },
-                    if (isEmptySourcesHidden) {
-                        org.skepsun.kototoro.R.drawable.ic_eye
-                    } else {
-                        org.skepsun.kototoro.R.drawable.ic_eye_off
-                    },
-                ) {
-                    exploreViewModel.setEmptySourcesHidden(!isEmptySourcesHidden)
+                if (isEmptySourcesHidden) {
+                    org.skepsun.kototoro.R.drawable.ic_eye
+                } else {
+                    org.skepsun.kototoro.R.drawable.ic_eye_off
                 },
-            )
-        }
+            ) {
+                exploreViewModel.setEmptySourcesHidden(!isEmptySourcesHidden)
+            },
+        )
         onContextualMenuActionsChanged(
             RouteScopedTopBarMenuActions(ownerRoute, actions),
         )
@@ -1100,94 +862,19 @@ internal fun BrowseTopLevelRouteContent(
     }
 
     CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides animatedVisibilityScope) {
-        // Swiping between Sources and Discover. Each feed row keeps its own horizontal drags (see
-        // keepHorizontalScrollInside), so only drags outside the rows turn the page. Off-screen pages
-        // are disposed and come back from saved state (scroll positions) and the view models (rows).
-        HorizontalPager(
-            state = explorePagerState,
-            key = { page -> explorePageAt(page).name },
-            // Multi-select on either page owns the top bar; keep it on its page.
-            userScrollEnabled = explorePagerUserScrollEnabled(
-                sourceSelectionActive = sourceSelectionTopBarState != null,
-                feedSelectionActive = discoveryFeedUiState.isSelectionMode,
-            ),
-            modifier = Modifier.fillMaxSize(),
-        ) { page ->
-            // The pager can compose both pages. Only the settled page owns DOWN from the switcher.
-            val pageModifier = if (LocalUiPresentationConfig.current.isTv) {
-                val entry = rememberMainContentFocusAnchorRequester(
-                    enabled = explorePageAt(page) == settledExplorePage,
-                )
-                Modifier.focusRequester(entry).focusRestorer().focusGroup()
-            } else {
-                Modifier
-            }
-            when (explorePageAt(page)) {
-                org.skepsun.kototoro.core.prefs.ExplorePage.SOURCES -> {
-                    KototoroExploreHostRoute(
-                        modifier = pageModifier,
-                        appRouter = appRouter,
-                        contentPadding = contentPadding,
-                        exploreViewModel = exploreViewModel,
-                        discoverViewModel = discoverViewModel,
-                        onSourceSelectionTopBarChanged = { selectionState ->
-                            sourceSelectionTopBarState = selectionState
-                        },
-                        onNavigateToDetails = navigateToDetailsWithOrigin,
-                        onOpenSourceList = { source ->
-                            mainNavigator.openContentList(source, null, null)
-                        },
-                    )
-                }
-
-                org.skepsun.kototoro.core.prefs.ExplorePage.DISCOVERY -> {
-                    org.skepsun.kototoro.explore.ui.compose.DiscoveryFeedPage(
-                        modifier = pageModifier,
-                        uiState = discoveryFeedUiState,
-                        sourcesByName = discoveryFeedSourcesByName,
-                        contentPadding = contentPadding,
-                        posterStyle = discoveryPosterStyle,
-                        gridScale = browseGridScale,
-                        cardUiPrefs = discoveryCardUiPrefs,
-                        isActive = settledExplorePage == ExplorePage.DISCOVERY,
-                        onRowVisible = discoveryFeedViewModel::onRowVisible,
-                        onRetryRow = discoveryFeedViewModel::retryRow,
-                        onRefreshAll = discoveryFeedViewModel::refreshAll,
-                        onContentClick = navigateToDetailsWithContent,
-                        onRowHeaderClick = { row ->
-                            val source = discoveryFeedSourcesByName[row.sourceName] ?: return@DiscoveryFeedPage
-                            coroutineScope.launch {
-                                val savedFilter = row.savedFilterId?.let { id ->
-                                    discoveryFeedViewModel.findSavedFilter(source, id)
-                                }
-                                val query = row.normalizedQuery
-                                val filter = when {
-                                    savedFilter != null -> savedFilter.filter
-                                    query != null -> ContentListFilter(query = query)
-                                    else -> null
-                                }
-                                mainNavigator.openContentList(source, filter, null)
-                            }
-                        },
-                        onEditRowClick = { row ->
-                            editingFeedRowId = row.id
-                            showFeedRowEditorSheet = true
-                        },
-                        onAddRowClick = {
-                            editingFeedRowId = null
-                            showFeedRowEditorSheet = true
-                        },
-                        onToggleSelection = { rowId, content ->
-                            discoveryFeedViewModel.toggleSelection(rowId, content.id)
-                        },
-                        onClearSelection = discoveryFeedViewModel::clearSelection,
-                        onManageRowsClick = {
-                            showManageFeedRowsSheet = true
-                        },
-                    )
-                }
-            }
-        }
+        KototoroExploreHostRoute(
+            appRouter = appRouter,
+            contentPadding = contentPadding,
+            exploreViewModel = exploreViewModel,
+            discoverViewModel = discoverViewModel,
+            onSourceSelectionTopBarChanged = { selectionState ->
+                sourceSelectionTopBarState = selectionState
+            },
+            onNavigateToDetails = navigateToDetailsWithOrigin,
+            onOpenSourceList = { source ->
+                mainNavigator.openContentList(source, null, null)
+            },
+        )
     }
 }
 
@@ -1684,17 +1371,6 @@ internal fun SuggestionsTopLevelRouteContent(
                             modifier = Modifier.padding(top = 4.dp),
                         )
                     }
-                    // The community's ratings belong with everything and with its own tab, not the source directions.
-                    if (suggestionDirection == null ||
-                        suggestionDirection == org.skepsun.kototoro.suggestions.domain.SuggestionDirection.COMMUNITY
-                    ) {
-                        org.skepsun.kototoro.community.ui.CommunitySuggestionsSection(
-                            onSearchTitle = { title -> appRouter.openSearch(title) },
-                            onOpenContent = { content -> appRouter.openDetails(content) },
-                            horizontalPadding = 12.dp,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
                 }
             },
             showQuickFilterInline = false,
@@ -2158,8 +1834,7 @@ internal fun HistoryTopLevelRouteContent(
                                         if (!glassHistory) closeHistorySelection()
                                     }
                                     SelectionAction.MIGRATE -> {
-                                        val targets = selectedModels.storedContentIds()
-                                        if (targets.isNotEmpty()) appRouter.openMigration(targets)
+                                        // Koto compiles no migration screen: the action only closes the selection.
                                         if (!glassHistory) closeHistorySelection()
                                     }
                                     else -> Unit
@@ -2287,7 +1962,6 @@ internal fun HistoryTopLevelRouteContent(
                     else -> Unit
                 }
             },
-            onStatsClick = { appRouter.openStatistic() },
             onQuickFilterOptionClick = viewModel::toggleFilterOption,
             showQuickFilterInline = true,
             showInlineSelectionTopBar = false,
@@ -2579,43 +2253,10 @@ internal fun FavoritesTopLevelRouteContent(
                     addAll(
                         listOf(
                             KototoroTopBarMenuAction(
-                                org.skepsun.kototoro.R.string.bulk_tracker_link_title,
-                                org.skepsun.kototoro.R.drawable.ic_sync,
-                            ) {
-                                // A public lookup must never widen the scope to other categories.
-                                val visibleIds = activeFavouritesHostRef.value?.let { host ->
-                                    viewModel.libraryState.value.visibleIdsByCategory[host.categoryId]
-                                }.orEmpty().toSet()
-                                val mangaIds = viewModel.resolveSelectionToMangaIds(visibleIds)
-                                if (mangaIds.isEmpty()) {
-                                    showToast(org.skepsun.kototoro.R.string.you_have_not_favourites_yet)
-                                } else {
-                                    bulkTrackerFavouriteIds = mangaIds
-                                }
-                            },
-                            KototoroTopBarMenuAction(
                                 org.skepsun.kototoro.R.string.favourites_categories,
                                 org.skepsun.kototoro.R.drawable.ic_tag,
                             ) {
                                 appRouter.openFavoriteCategories()
-                            },
-                            KototoroTopBarMenuAction(
-                                org.skepsun.kototoro.R.string.site_favourites,
-                                org.skepsun.kototoro.R.drawable.ic_sync,
-                            ) {
-                                showSiteFavouritesChooser = true
-                            },
-                            KototoroTopBarMenuAction(
-                                org.skepsun.kototoro.R.string.migration_sources_title,
-                                org.skepsun.kototoro.R.drawable.ic_swap_vert,
-                            ) {
-                                appRouter.openMigrationSources()
-                            },
-                            KototoroTopBarMenuAction(
-                                org.skepsun.kototoro.R.string.library_duplicates_title,
-                                org.skepsun.kototoro.R.drawable.ic_search,
-                            ) {
-                                appRouter.openLibraryDuplicates()
                             },
                         ),
                     )

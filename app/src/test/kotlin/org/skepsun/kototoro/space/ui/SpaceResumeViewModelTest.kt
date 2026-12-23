@@ -34,11 +34,14 @@ import org.skepsun.kototoro.reader.ui.ReaderState
 import org.skepsun.kototoro.space.domain.BuiltInSpaces
 import org.skepsun.kototoro.space.domain.SpaceId
 import org.skepsun.kototoro.space.domain.SpaceRepository
+import org.skepsun.kototoro.space.data.SecondTestSpace
 import org.skepsun.kototoro.space.data.TestSpaceCatalogRepository
 import java.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SpaceResumeViewModelTest {
+
+	private val emptyTestSpaceId = SpaceId("custom:no-history")
 
 	private val dispatcher = UnconfinedTestDispatcher()
 
@@ -49,12 +52,64 @@ class SpaceResumeViewModelTest {
 	fun tearDown() = Dispatchers.resetMain()
 
 	@Test
+	fun `state maps recent content for every space`() {
+		val manga = content(1L, "Manga", ContentType.MANGA)
+		val second = content(2L, "Second", ContentType.MANGA)
+
+		val state = buildSpaceResumeUiState(
+			recent = mapOf(
+				BuiltInSpaces.Manga to manga,
+				SecondTestSpace.id to second,
+			),
+			isOnline = true,
+			resumeEnabled = true,
+		)
+
+		state.items.mapValues { it.value.title } shouldContainExactly mapOf(
+			BuiltInSpaces.Manga to "Manga",
+			SecondTestSpace.id to "Second",
+		)
+		state.items.values.map(SpaceResumeItem::canResume) shouldContainExactly listOf(true, true)
+	}
+
+	@Test
+	fun `offline state allows local content and omits missing history`() {
+		val remote = content(1L, "Remote", ContentType.MANGA)
+		val local = content(2L, "Local", source = LocalMangaSource)
+
+		val state = buildSpaceResumeUiState(
+			recent = mapOf(
+				BuiltInSpaces.Manga to remote,
+				emptyTestSpaceId to null,
+				SecondTestSpace.id to local,
+			),
+			isOnline = false,
+			resumeEnabled = true,
+		)
+
+		state.items.keys shouldBe setOf(BuiltInSpaces.Manga, SecondTestSpace.id)
+		state.items.getValue(BuiltInSpaces.Manga).canResume shouldBe false
+		state.items.getValue(SecondTestSpace.id).canResume shouldBe true
+	}
+
+	@Test
+	fun `disabled resume gate keeps recent context without enabling actions`() {
+		val state = buildSpaceResumeUiState(
+			recent = mapOf(BuiltInSpaces.Manga to content(1L, "Manga", ContentType.MANGA)),
+			isOnline = true,
+			resumeEnabled = false,
+		)
+
+		state.items.getValue(BuiltInSpaces.Manga).canResume shouldBe false
+	}
+
+	@Test
 	fun `resume activates target space before emitting content`() = runTest {
-		val content = content(3L, "Anime", ContentType.MANGA)
+		val content = content(3L, "Second", ContentType.MANGA)
 		val state = SpaceResumeUiState(
 			items = mapOf(
-				BuiltInSpaces.Anime to SpaceResumeItem(
-					spaceId = BuiltInSpaces.Anime,
+				SecondTestSpace.id to SpaceResumeItem(
+					spaceId = SecondTestSpace.id,
 					title = content.title,
 					content = content,
 					canResume = true,
@@ -81,7 +136,7 @@ class SpaceResumeViewModelTest {
 		val viewModel = SpaceResumeViewModel(
 			source,
 			repository,
-			TestSpaceCatalogRepository(),
+			TestSpaceCatalogRepository(BuiltInSpaces.contexts + SecondTestSpace),
 			historyRepository(history),
 		)
 
@@ -91,20 +146,19 @@ class SpaceResumeViewModelTest {
 		val opened = async(Dispatchers.Default) {
 			withTimeout(2_000) { viewModel.onOpenReader.filterNotNull().first().request() }
 		}
-		viewModel.resume(BuiltInSpaces.Anime)
+		viewModel.resume(SecondTestSpace.id)
 
 		opened.await() shouldBe SpaceResumeRequest(
 			content = content,
-			contentType = ContentType.VIDEO,
-			state = ReaderState(42L, 3, 4),
-			localVideoUrl = "file:///download/42.mp4",
+			contentType = ContentType.MANGA,
+			state = org.skepsun.kototoro.reader.ui.ReaderState(42L, 3, 4),
 		)
-		repository.activations shouldContainExactly listOf(BuiltInSpaces.Anime)
+		repository.activations shouldContainExactly listOf(SecondTestSpace.id)
 	}
 
 	@Test
 	fun `resume waits for history refresh after immersive switch`() = runTest {
-		val content = content(4L, "Novel", ContentType.NOVEL)
+		val content = content(4L, "Second", ContentType.MANGA)
 		val states = MutableStateFlow(SpaceResumeUiState())
 		val source = mockk<SpaceResumeStateSource> {
 			every { observe() } returns states
@@ -114,18 +168,18 @@ class SpaceResumeViewModelTest {
 		val viewModel = SpaceResumeViewModel(
 			source,
 			repository,
-			TestSpaceCatalogRepository(),
+			TestSpaceCatalogRepository(BuiltInSpaces.contexts + SecondTestSpace),
 			emptyHistoryRepository(),
 		)
 		val opened = async(Dispatchers.Default) {
 			withTimeout(2_000) { viewModel.onOpenReader.filterNotNull().first().request() }
 		}
 
-		viewModel.resume(BuiltInSpaces.Novel)
+		viewModel.resume(SecondTestSpace.id)
 		states.value = SpaceResumeUiState(
 			items = mapOf(
-				BuiltInSpaces.Novel to SpaceResumeItem(
-					spaceId = BuiltInSpaces.Novel,
+				SecondTestSpace.id to SpaceResumeItem(
+					spaceId = SecondTestSpace.id,
 					title = content.title,
 					content = content,
 					canResume = true,
@@ -133,8 +187,8 @@ class SpaceResumeViewModelTest {
 			),
 		)
 
-		opened.await() shouldBe SpaceResumeRequest(content, ContentType.NOVEL, state = null)
-		repository.activations shouldContainExactly listOf(BuiltInSpaces.Novel)
+		opened.await() shouldBe SpaceResumeRequest(content, ContentType.MANGA, state = null)
+		repository.activations shouldContainExactly listOf(SecondTestSpace.id)
 	}
 
 	private suspend fun Event<SpaceResumeRequest>.request(): SpaceResumeRequest {

@@ -79,7 +79,6 @@ fun HistoryScreen(
     onItemLongClick: (ContentListModel) -> Unit,
     onClearSelection: () -> Unit,
     onSelectionAction: (SelectionAction) -> Unit,
-    onStatsClick: () -> Unit,
     onQuickFilterOptionClick: (ListFilterOption) -> Unit,
     showQuickFilterInline: Boolean = true,
     showInlineSelectionTopBar: Boolean = true,
@@ -191,7 +190,6 @@ fun HistoryScreen(
                 HistoryHeader(
                     quickFilter = quickFilter.takeIf { showQuickFilterInline },
                     isStatsEnabled = isStatsEnabled,
-                    onStatsClick = if (inactive) ({}) else onStatsClick,
                     onQuickFilterOptionClick = if (inactive) ({}) else onQuickFilterOptionClick,
                     statsSummary = statsSummary,
                     libraryQuery = libraryQuery,
@@ -208,7 +206,6 @@ fun HistoryScreen(
 private fun HistoryHeader(
     quickFilter: QuickFilter?,
     isStatsEnabled: Boolean,
-    onStatsClick: () -> Unit,
     onQuickFilterOptionClick: (ListFilterOption) -> Unit,
     statsSummary: org.skepsun.kototoro.stats.domain.StatsDashboard?,
     libraryQuery: String,
@@ -273,7 +270,7 @@ private fun HistoryHeader(
         if (showStats && statsSummary != null && statsSummary.hasAnyActivity()) {
             HistoryStatsSummaryCard(
                 dashboard = statsSummary,
-                onClick = onStatsClick,
+                onClick = {},
                 modifier = Modifier
                     .padding(horizontal = AppLayoutTokens.screenHorizontalPadding)
                     .focusRequester(firstStopRequester),
@@ -281,7 +278,7 @@ private fun HistoryHeader(
             Spacer(modifier = Modifier.height(10.dp))
         } else if (showStats) {
             HistoryStatsPlaceholderCard(
-                onClick = onStatsClick,
+                onClick = {},
                 modifier = Modifier.focusRequester(firstStopRequester),
             )
             Spacer(modifier = Modifier.height(6.dp))

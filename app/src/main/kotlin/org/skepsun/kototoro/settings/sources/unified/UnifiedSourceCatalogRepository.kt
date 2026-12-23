@@ -106,7 +106,6 @@ class UnifiedSourceCatalogRepository @Inject constructor(
     private val aniyomiExtensionManager: AniyomiExtensionManager,
     private val ireaderExtensionManager: IReaderExtensionManager,
     private val tsundokuExtensionManager: TsundokuExtensionManager,
-    private val cloudstreamRuntimeManager: org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager,
     private val json: Json,
 ) {
 
@@ -400,52 +399,7 @@ class UnifiedSourceCatalogRepository @Inject constructor(
                 }
         }
 
-        val cloudstreamPackages = combine(
-            cloudstreamRuntimeManager.sources,
-            flowOf(appContext.getSharedPreferences("cloudstream_plugin_versions", Context.MODE_PRIVATE)),
-        ) { runtimeSources, versionPrefs ->
-            val sourcesByPackage = runtimeSources.groupBy { it.pluginPackageName }
-            val pluginsDir = java.io.File(java.io.File(appContext.filesDir, "cloudstream"), "plugins")
-            // Index file name -> package once per emission (first match wins, as before); the old
-            // per-file scan copied the whole prefs map for every plugin file.
-            val packageByFileName = HashMap<String, String>()
-            versionPrefs.all.forEach { (key, value) ->
-                if (value is String && value !in packageByFileName) {
-                    packageByFileName[value] = key.substringBefore(":archive")
-                }
-            }
-            pluginsDir.listFiles()
-                ?.filter { it.isFile && (it.extension.equals("cs3", ignoreCase = true) || it.extension.equals("zip", ignoreCase = true)) }
-                .orEmpty()
-                .map { file ->
-                    val packageName = packageByFileName[file.name]
-                        ?: file.nameWithoutExtension
-                    val storedVersion = versionPrefs.getLong(packageName, 1L)
-                    val packageSources = sourcesByPackage[packageName].orEmpty()
-                    val sourceNames = packageSources.map { it.displayName }.distinct().sorted()
-                    UnifiedSourcePackageItem(
-                        id = packageId(UnifiedSourceKind.CLOUDSTREAM, packageName),
-                        kind = UnifiedSourceKind.CLOUDSTREAM,
-                        name = versionPrefs.getString("${packageName}:name", packageName) ?: packageName,
-                        packageName = packageName,
-                        repositoryId = versionPrefs.getString("${packageName}:repo", null)
-                            ?.let { repositoryId(UnifiedSourceKind.CLOUDSTREAM, it) },
-                        repositoryName = versionPrefs.getString("${packageName}:repoName", null),
-                        versionName = storedVersion.toString(),
-                        versionCode = storedVersion,
-                        libVersion = 1.0,
-                        language = versionPrefs.getString("${packageName}:lang", null),
-                        isInstalled = true,
-                        isNsfw = false,
-                        sourceCount = sourceNames.size,
-                        sourceNames = sourceNames,
-                        sourceWebsites = sourceWebsites(packageSources.mapNotNull { source ->
-                            declaredSourceWebsite(source.displayName) { source.api.mainUrl }
-                        }),
-                        iconUrl = versionPrefs.getString("${packageName}:icon", null),
-                    )
-                }
-        }
+        val cloudstreamPackages = flowOf(emptyList<UnifiedSourcePackageItem>())
 
         val jsonPackages = database.getJsonSourceDao().observeAll().map { sources ->
             sources.toJsonPackageItems()
@@ -541,7 +495,7 @@ class UnifiedSourceCatalogRepository @Inject constructor(
             GlobalExtensionManager.contentSources,
             GlobalExtensionManager.shadowedSources,
         ) { _, _, _ -> Unit }
-        val cloudstreamChanges = cloudstreamRuntimeManager.sources.map { Unit }
+        val cloudstreamChanges = flowOf(Unit)
         return combine(apkChanges, jarChanges, cloudstreamChanges) { _, _, _ -> Unit }
             .onStart { emit(Unit) }
     }
@@ -679,7 +633,6 @@ class UnifiedSourceCatalogRepository @Inject constructor(
             is AniyomiAnimeSource -> UnifiedSourceKind.ANIYOMI
             is IReaderMangaSource -> UnifiedSourceKind.IREADER
             is TsundokuNovelSource -> UnifiedSourceKind.TSUNDOKU
-            is org.skepsun.kototoro.cloudstream.model.CloudstreamSource -> UnifiedSourceKind.CLOUDSTREAM
             is PluginContentSource -> UnifiedSourceKind.JAR
             is KotatsuParserSource -> if (delegate is PluginMangaSource) UnifiedSourceKind.JAR else UnifiedSourceKind.NATIVE
             else -> UnifiedSourceKind.NATIVE
@@ -695,8 +648,6 @@ class UnifiedSourceCatalogRepository @Inject constructor(
             is AniyomiAnimeSource -> packageId(UnifiedSourceKind.ANIYOMI, pkgName) to pkgName
             is IReaderMangaSource -> packageId(UnifiedSourceKind.IREADER, pkgName) to pkgName
             is TsundokuNovelSource -> packageId(UnifiedSourceKind.TSUNDOKU, pkgName) to pkgName
-            is org.skepsun.kototoro.cloudstream.model.CloudstreamSource ->
-                packageId(UnifiedSourceKind.CLOUDSTREAM, pluginPackageName) to pluginPackageName
             is PluginContentSource -> {
                 val packageName = jarName.removeSuffix(".jar")
                 packageId(UnifiedSourceKind.JAR, packageName) to packageName

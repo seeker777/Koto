@@ -44,13 +44,11 @@ import org.skepsun.kototoro.settings.compose.BackupsSettingsScreen
 import org.skepsun.kototoro.settings.compose.BackupsSettingsUiState
 import org.skepsun.kototoro.settings.compose.SettingsChoiceOption
 import org.skepsun.kototoro.settings.compose.WebDavRemoteBackupUiItem
-import org.skepsun.kototoro.sync.google.data.GoogleDriveSyncSettings
 import javax.inject.Inject
 
 @Composable
 fun BackupsSettingsRoute(
     settings: AppSettings,
-    googleDriveSyncSettings: GoogleDriveSyncSettings,
     viewModel: PeriodicalBackupSettingsViewModel,
     onBackupOutputClick: () -> Unit,
     onCreateBackupClick: () -> Unit,
@@ -103,9 +101,7 @@ fun BackupsSettingsRoute(
     val isWebDavKeepLocalCopyEnabled =
         settings.observeAsState(AppSettings.KEY_BACKUP_WEBDAV_KEEP_LOCAL_COPY) { isBackupWebDavKeepLocalCopyEnabled }.value
     val snackbarHostState = remember { SnackbarHostState() }
-    var isGoogleDriveSyncEnabled by remember {
-        mutableStateOf(googleDriveSyncSettings.isSignedIn && googleDriveSyncSettings.isSyncEnabled)
-    }
+    var isGoogleDriveSyncEnabled = false
     val backupFrequencyLabels = context.resources.getStringArray(R.array.backup_frequency)
     val backupFrequencyValues = context.resources.getStringArray(R.array.values_backup_frequency)
     val backupFrequencyOptions = backupFrequencyLabels.zip(backupFrequencyValues).mapNotNull { (label, value) ->

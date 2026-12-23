@@ -4,10 +4,9 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.os.Build
 import android.graphics.BitmapFactory
 import android.net.Uri
-import android.os.Build
-import android.provider.DocumentsContract
 import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultCaller
 import androidx.activity.result.ActivityResultLauncher
@@ -19,13 +18,10 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.IOException
@@ -97,37 +93,15 @@ class PageSaveHelper @AssistedInject constructor(
         return destination
     }
 
-    /**
-     * Saves the page file as it is, so the format, quality and any animation (GIF, APNG, animated
-     * WebP/AVIF) survive. Re-encoding only happens in [cropAndAnnotate], when the user edits the page.
-     */
     private suspend fun saveImpl(task: Task): Uri {
         val pageLoader = getPageLoader()
         val pageUrl = pageLoader.getPageUrl(task.page).toUri()
         val pageUri = pageLoader.loadPage(task.page, force = false)
-        val proposedName = task.getFileBaseName(context.resources, settings.pagesSaveMangaTitleLength) +
-            "." + getPageExtension(pageUrl, pageUri)
-        return saveToDestination(task.manga, proposedName, pageUri)
-    }
-
-    /**
-     * Opens the crop editor and saves its result. The page is re-encoded as a still image: JPEG and WebP
-     * keep their format, anything else (GIF, AVIF, JXL, ...) becomes PNG and an animation is lost.
-     */
-    suspend fun cropAndSave(
-        task: Task,
-        replacing: Uri? = null,
-        asSeparateCopy: Boolean = false,
-    ): Uri {
-        require(!asSeparateCopy || replacing == null)
-        val pageLoader = getPageLoader()
-        val pageUrl = pageLoader.getPageUrl(task.page).toUri()
-        val pageUri = pageLoader.loadPage(task.page, force = false)
         val outputFormat = getOutputFormat(pageUrl, pageUri)
-        val baseName = task.getFileBaseName(context.resources, settings.pagesSaveMangaTitleLength)
-        val proposedName = croppedPageExportName(baseName, outputFormat.extension, asSeparateCopy)
+        val proposedName = task.getFileBaseName(context.resources, settings.pagesSaveMangaTitleLength) +
+            "." + outputFormat.extension
         deleteStaleTempFiles()
-        val tempSource = ensurePlatformDecodable(saveToTempFile(task))
+        val tempSource = saveToTempFile(task)
         val adjacent = saveAdjacentToTempFiles(task)
         val tempOutput = createTempOutputFile(outputFormat.extension)
         val sourceBounds = getImageBounds(tempSource)
@@ -145,63 +119,19 @@ class PageSaveHelper @AssistedInject constructor(
                     stitchDirection = task.stitchDirection,
                 ),
             )
-            val destination = saveToDestination(task.manga, proposedName, cropped)
-            // Do not delete the prior copy until the replacement is fully written. The picker can
-            // also return the exact same document under a different tree grant.
-            if (replacing != null && !isSameDocument(replacing, destination)) {
-                deleteSavedCopy(replacing)
+            val destination = getDefaultFileUri(task.manga, proposedName)?.uri ?: run {
+                val defaultUri = getMangaSaveDir(task.manga, create = false)?.uri
+                    ?.buildUpon()
+                    ?.appendPath(proposedName)
+                    ?.toString()
+                savePageRequest.launchAndAwait(defaultUri ?: proposedName)
             }
+            copyImpl(cropped, destination)
             destination
         } finally {
             tempSource.delete()
             adjacent.delete()
             tempOutput.delete()
-        }
-    }
-
-    private fun isSameDocument(a: Uri, b: Uri): Boolean = a == b ||
-        (a.authority == b.authority && runCatching {
-            DocumentsContract.getDocumentId(a) == DocumentsContract.getDocumentId(b)
-        }.getOrDefault(false))
-
-    private suspend fun saveToDestination(manga: Content, proposedName: String, source: Uri): Uri {
-        val directory = withContext(Dispatchers.IO) {
-            if (getDefaultSaveDir() != null) getMangaSaveDir(manga, create = true) else null
-        }
-        saveNewDocument(directory, proposedName, source)?.let { return it }
-        val defaultUri = withContext(Dispatchers.IO) {
-            getMangaSaveDir(manga, create = false)?.uri?.buildUpon()?.appendPath(proposedName)?.toString()
-        }
-        val selected = savePageRequest.launchAndAwait(defaultUri ?: proposedName)
-        // A URI returned by the system picker can be an existing file that the user chose to replace.
-        copyImpl(source, selected)
-        return selected
-    }
-
-    private suspend fun saveNewDocument(directory: DocumentFile?, name: String, source: Uri): Uri? =
-        withContext(Dispatchers.IO) {
-            val dir = directory ?: return@withContext null
-            val mime = MimeTypes.getMimeTypeFromExtension(name)?.toString() ?: return@withContext null
-            // Keep listing and allocation together for all save entry points in this process.
-            // Between processes the DocumentsProvider is responsible for atomic creation.
-            val destination = exportCreationMutex.withLock {
-                context.contentResolver.createNewPageDocument(dir.uri, mime, name)
-            } ?: return@withContext null
-            try {
-                copyImpl(source, destination)
-                destination
-            } catch (e: Throwable) {
-                // Only the newly allocated automatic destination is eligible for cleanup.
-                withContext(NonCancellable) { deleteSavedCopy(destination) }
-                throw e
-            }
-        }
-
-    /** Removes a newly allocated failed export or a successfully replaced explicit copy. */
-    private suspend fun deleteSavedCopy(uri: Uri?) {
-        uri ?: return
-        withContext(Dispatchers.IO) {
-            runCatching { DocumentFile.fromSingleUri(context, uri)?.delete() }.onFailure { it.printStackTraceDebug() }
         }
     }
 
@@ -211,7 +141,7 @@ class PageSaveHelper @AssistedInject constructor(
         val pageUri = pageLoader.loadPage(task.page, force = false)
         val outputFormat = getOutputFormat(pageUrl, pageUri)
         deleteStaleTempFiles()
-        val tempSource = ensurePlatformDecodable(saveToTempFile(task))
+        val tempSource = saveToTempFile(task)
         val adjacent = saveAdjacentToTempFiles(task)
         val tempOutput = createTempOutputFile(outputFormat.extension)
         val sourceBounds = getImageBounds(tempSource)
@@ -245,34 +175,30 @@ class PageSaveHelper @AssistedInject constructor(
     private suspend fun saveImpl(tasks: Collection<Task>): Collection<Uri> {
         val pageLoader = getPageLoader()
         // A picked directory takes every page as is; the default one may split them per manga.
-        suspend fun pickDir(): DocumentFile {
-            val defaultUri = withContext(Dispatchers.IO) {
-                getMangaSaveDir(tasks.first().manga, create = false)?.uri
-            }
-            return DocumentFile.fromTreeUri(context, pickDirectoryRequest.launchAndAwait(defaultUri))
+        val pickedDir = if (getDefaultSaveDir() == null) {
+            val defaultUri = getMangaSaveDir(tasks.first().manga, create = false)?.uri
+            DocumentFile.fromTreeUri(context, pickDirectoryRequest.launchAndAwait(defaultUri))
                 ?: throw IOException("Cannot get destination directory")
+        } else {
+            null
         }
-        var pickedDir = if (withContext(Dispatchers.IO) { getDefaultSaveDir() == null }) pickDir() else null
         val mangaDirs = HashMap<Long, DocumentFile>()
 
         val result = ArrayList<Uri>(tasks.size)
         for (task in tasks) {
+            val destinationDir = pickedDir ?: mangaDirs.getOrPut(task.manga.id) {
+                getMangaSaveDir(task.manga, create = true) ?: throw IOException("Cannot get destination directory")
+            }
             val pageUrl = pageLoader.getPageUrl(task.page).toUri()
             val pageUri = pageLoader.loadPage(task.page, force = false)
-            val name = task.getFileBaseName(context.resources, settings.pagesSaveMangaTitleLength) +
-                "." + getPageExtension(pageUrl, pageUri)
-            val destinationDir = pickedDir ?: withContext(Dispatchers.IO) {
-                mangaDirs[task.manga.id] ?: getMangaSaveDir(task.manga, create = true)?.also {
-                    mangaDirs[task.manga.id] = it
-                }
+            val proposedName = task.getFileBaseName(context.resources, settings.pagesSaveMangaTitleLength)
+            val ext = getPageExtension(pageUrl, pageUri)
+            val mime = requireNotNull(MimeTypes.getMimeTypeFromExtension("_.$ext")) {
+                "Unknown type of $proposedName"
             }
-            val destination = saveNewDocument(destinationDir, name, pageUri) ?: run {
-                if (pickedDir != null) throw IOException("Cannot create destination file")
-                pickDir().also { pickedDir = it }.let { manualDir ->
-                    saveNewDocument(manualDir, name, pageUri) ?: throw IOException("Cannot create destination file")
-                }
-            }
-            result.add(destination)
+            val destination = destinationDir.createFile(mime.toString(), proposedName)
+            copyImpl(pageUri, destination?.uri ?: throw IOException("Cannot create destination file"))
+            result.add(destination.uri)
         }
         return result
     }
@@ -294,41 +220,12 @@ class PageSaveHelper @AssistedInject constructor(
             val destination = createTempOutputFile(ADJACENT_EXTENSION)
             try {
                 copyImpl(pageUri, destination.toUri())
-                ensurePlatformDecodable(destination)
             } catch (e: Throwable) {
                 destination.delete()
                 throw e
             }
+            destination
         }.onFailure { it.printStackTraceDebug() }.getOrNull()
-    }
-
-    /**
-     * The crop editor (uCrop) and the region crop read the file with the platform decoder, which cannot
-     * open JPEG XL (or AVIF below Android 12): the editor failed to load and closed at once, saving
-     * nothing. Such a page is decoded with the app's own decoders and rewritten as a lossless PNG.
-     */
-    private suspend fun ensurePlatformDecodable(file: File): File = runInterruptible(Dispatchers.IO) {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-            return@runInterruptible file
-        }
-        val bitmap = BitmapDecoderCompat.decode(file)
-        val converted = File.createTempFile("decoded_", ".png", file.parentFile)
-        try {
-            converted.outputStream().buffered().use { out ->
-                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
-                    throw IOException("Cannot re-encode ${file.name}")
-                }
-            }
-        } catch (e: Throwable) {
-            converted.delete()
-            throw e
-        } finally {
-            bitmap.recycle()
-        }
-        file.delete()
-        converted
     }
 
     private suspend fun getPageExtension(url: Uri, fileUri: Uri): String {
@@ -418,6 +315,15 @@ class PageSaveHelper @AssistedInject constructor(
         settings.getPagesSaveDir(context)
     }
 
+    private fun getDefaultFileUri(manga: Content, proposedName: String): DocumentFile? {
+        if (getDefaultSaveDir() == null) {
+            return null
+        }
+        val dir = getMangaSaveDir(manga, create = true) ?: return null
+        val mime = MimeTypes.getMimeTypeFromExtension(proposedName)?.toString() ?: return null
+        return dir.createFile(mime, proposedName.substringBeforeLast('.'))
+    }
+
     /**
      * The configured directory, or its folder for [manga] when per-manga folders are on. Without
      * [create] a missing folder falls back to the directory itself, so a picker opened there and then
@@ -491,7 +397,7 @@ class PageSaveHelper @AssistedInject constructor(
         val stitchDirection: StitchDirection = StitchDirection.TOP_TO_BOTTOM,
     ) {
 
-        /** `Title - Chapter 105 - Page 14`; a name already taken gets a numeric suffix. */
+        /** `Title - Chapter 105 - Page 14`; a name already taken gets a suffix from the document provider. */
         fun getFileBaseName(resources: Resources, mangaTitleLength: Int): String {
             val chapter = manga.findChapterById(chapterId)
             val chapterLabel = chapter?.let { ch ->
@@ -522,8 +428,6 @@ class PageSaveHelper @AssistedInject constructor(
 
     private companion object {
 
-        private val exportCreationMutex = Mutex()
-
         private const val CROP_QUALITY = 95
         private const val MIN_JPEG_QUALITY = 60
         private const val WEBP_QUALITY = 90
@@ -535,6 +439,3 @@ class PageSaveHelper @AssistedInject constructor(
         private const val STALE_TEMP_FILE_AGE_MS = 60 * 60 * 1000L
     }
 }
-
-internal fun croppedPageExportName(baseName: String, extension: String, asSeparateCopy: Boolean): String =
-    if (asSeparateCopy) "$baseName-crop.$extension" else "$baseName.$extension"

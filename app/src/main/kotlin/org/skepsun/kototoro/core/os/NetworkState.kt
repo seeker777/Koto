@@ -99,7 +99,12 @@ class NetworkState(
 
     fun isRestricted() = isMetered() && isDataSaverEnabled()
 
-    fun isOfflineOrRestricted() = !allowAutomaticTraffic || isRestricted()
+    /**
+     * No usable link, or traffic that has to be treated as offline. A default network that exists
+     * but does not reach the internet (mobile data with nothing behind it) used to count as online,
+     * which sent screens to the source to sit out a timeout instead of drawing what was stored.
+     */
+    fun isOfflineOrRestricted() = !isValidated || isRestricted()
 
     suspend fun awaitForConnection() {
         if (value) {

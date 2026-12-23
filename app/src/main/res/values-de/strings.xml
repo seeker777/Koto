@@ -4081,7 +4081,7 @@
     <string name="kitsu_status_unreleased">Unveröffentlicht</string>
     <string name="migration_health_banner_disable">Nicht mehr anzeigen</string>
     <string name="migration_health_banner_setting">Defekte Quellen warnen</string>
-    <string name="app_name" translatable="false">Kototoro</string>
+    <string name="app_name" translatable="false">Koto</string>
     <string name="about_author" translatable="false">by skepsun</string>
     <string name="check_for_new_chapters_alias">Auf neue Kapitel prüfen</string>
     <string name="keep_read_chapters_dimmed">Gelesene Kapitel gedimmt</string>

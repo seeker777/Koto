@@ -59,10 +59,7 @@ import org.skepsun.kototoro.backups.domain.BackupRestoreFormat
 import org.skepsun.kototoro.backups.domain.BackupSection
 import org.skepsun.kototoro.backups.domain.of
 import org.skepsun.kototoro.backups.domain.SourceOriginMaterializer
-import org.skepsun.kototoro.core.library.applyBackupTrackingBindings
-import org.skepsun.kototoro.core.library.dumpDriveTrackingBindings
 import org.skepsun.kototoro.core.model.ContentIdentityKeys
-import org.skepsun.kototoro.sync.google.data.model.SyncTrackingBinding
 import org.skepsun.kototoro.core.db.MangaDatabase
 import org.skepsun.kototoro.core.db.entity.ExternalExtensionRepoEntity
 import org.skepsun.kototoro.core.db.entity.RestoreCheckpointDao
@@ -241,7 +238,6 @@ class BackupRepository @Inject constructor(
     private val tapGridSettings: TapGridSettings,
     private val mangaSourcesRepository: ContentSourcesRepository,
     private val savedFiltersRepository: SavedFiltersRepository,
-    private val sourceStateModifiedStore: org.skepsun.kototoro.sync.google.domain.SourceStateModifiedStore,
 ) {
 
     private val sourceLocks: org.skepsun.kototoro.settings.sources.lock.SourceLockStore
@@ -466,16 +462,7 @@ class BackupRepository @Inject constructor(
                     serializer = serializer(),
                 )
 
-                BackupSection.TRACKING_BINDINGS -> {
-                    val bindings = database.withTransaction { database.dumpDriveTrackingBindings() }
-                    if (bindings.isNotEmpty()) {
-                        output.writeJsonArray(
-                            section = BackupSection.TRACKING_BINDINGS,
-                            data = bindings.asFlow(),
-                            serializer = SyncTrackingBinding.serializer(),
-                        )
-                    }
-                }
+                BackupSection.TRACKING_BINDINGS -> Unit
 
                 BackupSection.TRACK_LOGS -> output.writeJsonArray(
                     section = BackupSection.TRACK_LOGS,
@@ -615,7 +602,7 @@ class BackupRepository @Inject constructor(
                 val sectionStartedAt = SystemClock.elapsedRealtime()
                 // This section is deliberately not deferred: resolve portable owner IDs before
                 // applying the numeric-ID based legacy content sections.
-                val portableTracking = BackupSection.TRACKING_BINDINGS in restoredSections
+                val portableTracking = false
                 val sectionResult = when (section) {
                     BackupSection.INDEX -> {
                         backupIndex = sectionInput.readBackupIndex()
@@ -747,14 +734,7 @@ class BackupRepository @Inject constructor(
                         mergeRestoredTrack(it.toEntity())
                     }
 
-                    // Always merge explicit links and unlinks, including in snapshot-replace mode.
-                    // An absent section in a legacy ZIP never clears local tracking state.
-                    BackupSection.TRACKING_BINDINGS -> sectionInput
-                        .readJsonArray(SyncTrackingBinding.serializer())
-                        .chunked(RESTORE_TRANSACTION_BATCH_SIZE)
-                        .restoreToDb("TRACKING_BINDINGS", batchSize = 1) { rows ->
-                            applyBackupTrackingBindings(rows)
-                        }
+                    BackupSection.TRACKING_BINDINGS -> CompositeResult.EMPTY
 
                     BackupSection.TRACK_LOGS -> sectionInput.readJsonArray<TrackLogBackup>(serializer()).restoreToDb("TRACK_LOGS") {
                         mergeRestoredTrackLog(it.toEntity())
@@ -1280,7 +1260,7 @@ class BackupRepository @Inject constructor(
                 }
             }
             if (trackSourceChanges) {
-                sourceStateModifiedStore.withLocalChanges(database, block = restoreBatch)
+                restoreBatch()
             } else {
                 database.withTransaction { restoreBatch() }
             }

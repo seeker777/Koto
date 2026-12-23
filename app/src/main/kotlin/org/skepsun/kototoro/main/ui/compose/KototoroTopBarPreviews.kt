@@ -50,7 +50,7 @@ private fun ExploreSegmentedTopBarPreview(discovery: Boolean) {
             query = "",
             titleRes = R.string.explore,
             // The switcher sits in the bar only with the compact style; the long search pill pushes
-            // it below the bar (see DiscoveryFeedPreviews).
+            // it below the bar.
             topBarStyle = TopBarStyle.COMPACT,
             segmentedSwitcherState = TopBarSegmentedSwitcherState(
                 items = listOf(

@@ -25,7 +25,6 @@
 }
 
 -dontwarn okhttp3.internal.platform.**
--dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 -dontwarn com.google.j2objc.annotations.**
@@ -129,18 +128,9 @@
 -keep class com.squareup.zstd.** { *; }
 -keep interface com.squareup.zstd.** { *; }
 
-# The Android AAR keeps fr.acinq.secp256k1.jni.** (including the reflective loader).
-# The secp256k1 native library constructs this exception via JNI.
--keep class fr.acinq.secp256k1.Secp256k1Exception {
-    public <init>(java.lang.String);
-}
 
-# FrostWire jlibtorrent is a SWIG-generated Java/JNI binding. The native
-# library resolves classes and native method names at runtime, and SWIG
-# director callbacks can call back into Java without a static reference that
+
 # R8 can see. Keep both the public facade and the generated binding package.
--keep class com.frostwire.jlibtorrent.** { *; }
--keep interface com.frostwire.jlibtorrent.** { *; }
 
 # Keep the Mihon / Aniyomi bridge and model classes - preserve constructors for reflection
 -keep class org.skepsun.kototoro.mihon.** { *; }
@@ -290,43 +280,15 @@
 }
 -dontwarn io.ktor.**
 
-# NewPipeExtractor (issue #608)
-# YouTube cs3 plugins link straight against it, as the official Cloudstream app bundles it, and subclass its
-# extractors (`object : YoutubeStreamExtractor(...)`), so its whole API stays as published. nanojson is its JSON layer.
--keep class org.schabi.newpipe.extractor.** { *; }
--keep interface org.schabi.newpipe.extractor.** { *; }
--keep class com.grack.nanojson.** { *; }
--dontwarn org.schabi.newpipe.extractor.**
--dontwarn com.grack.nanojson.**
 
-# Cloudstream runtime API
-# Cloudstream cs3 plugins are loaded dynamically via DexClassLoader and depend on
 # the host app's bundled runtime packages. Even with -dontobfuscate enabled,
 # R8 can still strip classes/members not referenced directly by the host app.
 # The package includes plugin entry points, extractors and helpers referenced
 # only from external plugins. Keep this contract intact when changing dependencies.
--keep class com.lagradost.cloudstream3.** { *; }
--keep interface com.lagradost.cloudstream3.** { *; }
 
--keep class com.lagradost.api.** { *; }
--keep interface com.lagradost.api.** { *; }
--keepclassmembers class com.lagradost.api.** {
-    public <init>(...);
-    public protected *;
-}
 
--keep class com.lagradost.nicehttp.** { *; }
--keep interface com.lagradost.nicehttp.** { *; }
--keepclassmembers class com.lagradost.nicehttp.** {
-    public <init>(...);
-    public protected *;
-}
 
-# Cloudstream extra dependencies used at runtime by the bundled prerelease jar
 # and some cs3 plugins.
--keep class com.fasterxml.jackson.** { *; }
--keep interface com.fasterxml.jackson.** { *; }
--dontwarn com.fasterxml.jackson.**
 
 -keep class me.xdrop.fuzzywuzzy.** { *; }
 -keep class me.xdrop.diffutils.** { *; }
@@ -391,7 +353,6 @@
 -keep class androidx.collection.** { *; }
 -keep interface androidx.collection.** { *; }
 
-# AndroidX Fragment & AppCompat - Cloudstream cs3 plugins and external extension JARs
 # are compiled against AndroidX and loaded via DexClassLoader at runtime.
 # R8 may strip classes or methods (such as FragmentManager.getFragments()) if the
 # host Compose UI does not directly reference them, causing NoSuchMethodError in plugins (#532).
@@ -399,14 +360,11 @@
 -keep interface androidx.fragment.app.** { *; }
 -keep class androidx.appcompat.app.** { *; }
 -keep interface androidx.appcompat.app.** { *; }
-# Lifecycle too: plugins read LiveData of the Cloudstream models Kototoro stands in for (HomeViewModel), make them
 # with ViewModelProvider and launch in lifecycleScope; Coil's request builder for the images in their screens.
 -keep class androidx.lifecycle.** { *; }
 -keep interface androidx.lifecycle.** { *; }
 -keep class coil3.request.ImageRequest** { *; }
 # Compose too: plugin settings screens are written in it (Phisher's StreamPlay) and link to whatever the host
-# ships, since Cloudstream does not shrink. A missing class only fails once the dialog is created, where
-# CloudstreamPluginGuard drops the error, so tapping "Extension settings" did nothing (#854). Material icons are
 # left out for their size.
 -keep class androidx.compose.animation.** { *; }
 -keep class androidx.compose.foundation.** { *; }

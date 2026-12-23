@@ -33,21 +33,21 @@ fun buildSettingsRootSections(
                 onClick = { onOpenDestination(SettingsDestination.ReaderSettings) },
             ),
             settingsRootItem(
-                key = "ai",
-                iconRes = R.drawable.ic_auto_fix,
+                key = "translation",
+                iconRes = R.drawable.ic_translate,
                 iosIconColor = SettingsRootIconColor.PURPLE,
-                title = context.getString(R.string.ai_settings),
-                summary = context.getString(R.string.ai_settings_entry_summary),
-                onClick = { onOpenDestination(SettingsDestination.AISettings) },
+                title = "Translation",
+                summary = "Translation mode, OCR mode, render style",
+                onClick = {
+                    context.startActivity(
+                        android.content.Intent(
+                            context,
+                            org.skepsun.kototoro.reader.mangatranslate.TranslateSettingsActivity::class.java,
+                        ),
+                    )
+                },
             ),
-            settingsRootItem(
-                key = "playback",
-                iconRes = R.drawable.ic_play,
-                iosIconColor = SettingsRootIconColor.RED,
-                title = context.getString(R.string.playback_settings),
-                summary = context.summaryOf(R.string.video_decoder_mode, R.string.video_cache_size),
-                onClick = { onOpenDestination(SettingsDestination.PlaybackSettings) },
-            ),
+            // “播放”入口随视频播放器一并移除：本构建只保留漫画。
         ),
     )
 
@@ -84,30 +84,6 @@ fun buildSettingsRootSections(
     val accountsDataSection = SettingsRootSection(
         title = context.getString(R.string.settings_section_accounts_data),
         items = listOf(
-            settingsRootItem(
-                key = "spaces",
-                iconRes = R.drawable.ic_list_group,
-                iosIconColor = SettingsRootIconColor.ORANGE,
-                title = context.getString(R.string.spaces),
-                summary = context.getString(R.string.spaces_settings_summary),
-                onClick = { onOpenDestination(SettingsDestination.SpacesSettings) },
-            ),
-            settingsRootItem(
-                key = "tracking_accounts",
-                iconRes = R.drawable.ic_user,
-                iosIconColor = SettingsRootIconColor.CYAN,
-                title = context.getString(R.string.tracking_accounts),
-                summary = context.summaryOf(R.string.tracking, R.string.preferred_tracking_site),
-                onClick = { onOpenDestination(SettingsDestination.UsersSettings) },
-            ),
-            settingsRootItem(
-                key = "sync",
-                iconRes = R.drawable.ic_sync,
-                iosIconColor = SettingsRootIconColor.GREEN,
-                title = context.getString(R.string.sync_settings),
-                summary = context.getString(R.string.sync_settings_summary),
-                onClick = { onOpenDestination(SettingsDestination.SyncSettings) },
-            ),
             settingsRootItem(
                 key = "backups_settings",
                 iconRes = R.drawable.ic_backup_restore,

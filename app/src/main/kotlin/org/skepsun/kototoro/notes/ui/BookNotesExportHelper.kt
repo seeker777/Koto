@@ -9,7 +9,6 @@ import androidx.core.app.ShareCompat
 import androidx.core.content.FileProvider
 import org.skepsun.kototoro.BuildConfig
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.bookmarks.domain.extractNovelBookmarkPreview
 import org.skepsun.kototoro.core.util.ext.toFileNameSafe
 import org.skepsun.kototoro.notes.domain.BookNoteItem
 import org.skepsun.kototoro.parsers.model.Content
@@ -76,7 +75,7 @@ object BookNotesExportHelper {
                                 progressStr,
                             ),
                         )
-                        val preview = extractNovelBookmarkPreview(note.imageUrl)
+                        val preview = ""
                         if (preview.isNotBlank()) {
                             sb.appendLine()
                             sb.appendLine("> $preview")
@@ -100,7 +99,7 @@ object BookNotesExportHelper {
                         }
                     }
                     is BookNoteItem.VideoNote -> {
-                        val duration = org.skepsun.kototoro.video.ui.compose.formatPlaybackTime(note.positionMs)
+                        val duration = formatNoteTimestamp(note.positionMs)
                         sb.appendLine("⏱ $duration")
                         sb.appendLine()
                         if (!note.quoteText.isNullOrBlank()) {

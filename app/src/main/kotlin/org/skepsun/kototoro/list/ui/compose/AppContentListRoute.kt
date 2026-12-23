@@ -405,12 +405,7 @@ fun AppContentListRoute(
                                 }
 
                                 SelectionAction.MIGRATE -> {
-                                    // Favourites selects work and folder keys. Migration looks up stored manga.
-                                    val ids = selectionWorkIds
-                                    coroutineScope.launch {
-                                        val targets = resolveContents(ids).mapTo(linkedSetOf()) { it.id }
-                                        if (targets.isNotEmpty()) appRouter.openMigration(targets.toLongArray())
-                                    }
+                                    // Koto compiles no migration screen: the action only clears the selection.
                                     if (!glass) updateSelection(emptySet())
                                 }
 

@@ -12,7 +12,6 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.skepsun.kototoro.R
 import org.skepsun.kototoro.backups.external.ExternalBackupImportSummary
-import org.skepsun.kototoro.migration.ui.duplicates.LibraryDuplicatesActivity
 import org.skepsun.kototoro.settings.sources.unified.UnifiedSourcesActivity
 import org.skepsun.kototoro.settings.sources.unified.UnifiedSourcesDeepLink
 import org.skepsun.kototoro.settings.sources.unified.UnifiedSourcesDeepLinkParser
@@ -97,11 +96,6 @@ class ExternalImportResultActivity : AppCompatActivity() {
                         ),
                     ),
                 )
-            }
-        }
-        if (duplicateKeys.isNotEmpty()) {
-            dialog.setNeutralButton(R.string.external_import_result_review_duplicates) { _, _ ->
-                startActivity(LibraryDuplicatesActivity.newIntent(this, duplicateKeys))
             }
         }
         dialog.show()

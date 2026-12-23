@@ -4,7 +4,6 @@ import android.content.Context
 import dagger.Reusable
 import org.skepsun.kototoro.R
 import org.skepsun.kototoro.core.LocalizedAppContext
-import org.skepsun.kototoro.core.prefs.AppSettings
 import org.skepsun.kototoro.settings.SettingsDestination
 import javax.inject.Inject
 
@@ -54,19 +53,13 @@ class SettingsSearchHelper @Inject constructor(
             "rail_animation_intensity" to R.string.pref_rail_animation_intensity,
             "quick_filter" to R.string.show_quick_filters,
             "tablet_list_preview" to R.string.pref_tablet_list_preview,
-            AppSettings.KEY_TABLET_PREVIEW_CARD_STYLE to R.string.pref_tablet_preview_card_style,
             "tablet_list_filter_panel" to R.string.pref_tablet_list_filter_panel,
             "progress_indicators" to R.string.show_reading_indicators,
         ), SettingsDestination.AppearanceListSettings, R.string.appearance_group_lists)
         addAppearanceItems(listOf(
-            AppSettings.KEY_CARD_BADGES to R.string.badges_in_lists,
-        ), SettingsDestination.AppearanceBadgesSettings, R.string.badges_in_lists)
-        addAppearanceItems(listOf(
             "description_collapse" to R.string.collapse_long_description,
-            AppSettings.KEY_DETAILS_SUMMARY_CARDS to R.string.details_summary_cards,
             "panorama_enabled" to R.string.pref_panorama_cover,
             "pages_tab" to R.string.show_pages_thumbs,
-            "details_translate_button" to R.string.details_translate_button_visible,
             "modern_details_dock" to R.string.modern_details_dock,
             "details_tab" to R.string.default_tab,
         ), SettingsDestination.AppearanceDetailsSettings, R.string.appearance_group_details)
@@ -198,145 +191,6 @@ class SettingsSearchHelper @Inject constructor(
             )
         }
 
-        result.add(
-            SettingsItem(
-                key = "spaces",
-                title = context.getString(R.string.spaces),
-                breadcrumbs = listOf(context.getString(R.string.users)),
-                destination = SettingsDestination.SpacesSettings,
-            ),
-        )
-        val spacesBreadcrumbs = listOf(context.getString(R.string.users), context.getString(R.string.spaces))
-        val spacesKeys = listOf(
-            "entity_space_enabled" to R.string.spaces_enabled,
-            "entity_space_switcher_position" to R.string.space_switcher_position,
-            "add_custom_space" to R.string.add_custom_space,
-        )
-        spacesKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = spacesBreadcrumbs,
-                    destination = SettingsDestination.SpacesSettings,
-                ),
-            )
-        }
-
-        val playbackBreadcrumbs = listOf(context.getString(R.string.playback_settings))
-        val playbackKeys = listOf(
-            "video_decoder_mode" to R.string.video_decoder_mode,
-            "video_renderer_mode" to R.string.video_renderer_mode,
-            "video_background" to R.string.video_background,
-            "playback_ai_video_settings_entry" to R.string.ai_settings,
-            "video_controls_alpha" to R.string.video_controls_alpha,
-            "video_glass_controls" to R.string.video_glass_controls,
-            "video_gradient_alpha" to R.string.video_gradient_alpha,
-            "video_watched_threshold" to R.string.video_watched_threshold,
-        )
-        playbackKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = playbackBreadcrumbs,
-                    destination = SettingsDestination.PlaybackSettings,
-                ),
-            )
-        }
-
-        val aiBreadcrumbs = listOf(context.getString(R.string.ai_settings))
-        val aiKeys = listOf(
-            "ai_models" to R.string.reader_translation_manage_ocr_models,
-            "ai_api" to R.string.ai_api_settings,
-            "ai_translation" to R.string.translation_settings,
-            "ai_image" to R.string.ai_image_enhancement_settings,
-            "ai_tts" to R.string.tts_settings_title,
-            "ai_video" to R.string.ai_video_enhancement_settings,
-        )
-        aiKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = emptyList(),
-                    destination = SettingsDestination.AISettings,
-                ),
-            )
-        }
-
-        val aiImageKeys = listOf(
-            "reader_super_resolution_enabled" to R.string.reader_super_resolution,
-            "reader_super_resolution_engine" to R.string.reader_super_resolution_engine,
-            "reader_super_resolution_model" to R.string.reader_super_resolution_model,
-            "reader_super_resolution_output_quality" to R.string.reader_super_resolution_output_quality,
-        )
-        aiImageKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = aiBreadcrumbs,
-                    destination = SettingsDestination.AiImageEnhancementSettings,
-                ),
-            )
-        }
-        val aiVideoKeys = listOf(
-            "video_enhancement_algorithm" to R.string.video_enhancement_algorithm,
-            "video_anime4k_preset" to R.string.video_enhancement_anime4k_preset,
-            "video_fsr_sharpness" to R.string.video_enhancement_fsr_sharpness_search,
-            "video_enhancement_remember" to R.string.video_enhancement_remember,
-        )
-        aiVideoKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = listOf(context.getString(R.string.ai_settings)),
-                    destination = SettingsDestination.AiVideoEnhancementSettings,
-                ),
-            )
-        }
-        val ttsBreadcrumbs = listOf(context.getString(R.string.ai_settings), context.getString(R.string.tts_settings_title))
-        val ttsKeys = listOf(
-            "tts_enabled" to R.string.tts_enable,
-            "tts_engine_type" to R.string.tts_engine_type,
-            "tts_test" to R.string.tts_test,
-            "tts_system_voice" to R.string.tts_system_voice,
-            "tts_legado_voice" to R.string.tts_legado_voice,
-            "tts_import_legado_clipboard" to R.string.tts_legado_import_clipboard,
-            "tts_import_legado_url" to R.string.tts_legado_import_url,
-            "tts_manage_legado" to R.string.tts_legado_manage_sources,
-        )
-        ttsKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = ttsBreadcrumbs,
-                    destination = SettingsDestination.TtsSettings,
-                ),
-            )
-        }
-        val ocrModelsBreadcrumbs = listOf(context.getString(R.string.ai_settings), context.getString(R.string.reader_translation_ocr_models_title))
-        val ocrModelsKeys = listOf(
-            "reader_translation_onnx_models" to R.string.reader_translation_onnx_models_title,
-            "reader_translation_ocr_detector_models" to R.string.reader_translation_ocr_detector_models_title,
-            "reader_translation_ocr_recognizer_models" to R.string.reader_translation_ocr_recognizer_models_title,
-            "reader_translation_onnx_bubble_detector_models" to R.string.reader_translation_onnx_bubble_detector_models_title,
-            "reader_translation_onnx_super_resolution_models" to R.string.reader_translation_onnx_super_resolution_models_title,
-        )
-        ocrModelsKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = ocrModelsBreadcrumbs,
-                    destination = SettingsDestination.OcrModelsSettings,
-                ),
-            )
-        }
-
         val sourcesBreadcrumbs = listOf(context.getString(R.string.source_preferences))
         val sourcesKeys = listOf(
             "sources_sort_order" to R.string.sort_order,
@@ -398,7 +252,6 @@ class SettingsSearchHelper @Inject constructor(
             "reader_chapter_toast" to R.string.reader_chapter_toast,
             "reader_chapter_break" to R.string.reader_chapter_break,
             "reader_chapter_title_bottom" to R.string.reader_chapter_title_at_bottom,
-            AppSettings.KEY_READER_HIDE_MENU_BLUR to R.string.reader_hide_menu_blur,
             "reader_floating_controls_pinned" to R.string.reader_floating_controls_pinned,
             "reader_background" to R.string.background,
             "pages_numbers" to R.string.show_pages_numbers,
@@ -434,41 +287,6 @@ class SettingsSearchHelper @Inject constructor(
                 destination = SettingsDestination.ReplaceRulesSettings,
             ),
         )
-        val translationBreadcrumbs = listOf(context.getString(R.string.ai_settings), context.getString(R.string.translation_settings))
-        val translationKeys = listOf(
-            "reader_translation_source_lang" to R.string.reader_translation_source_lang,
-            "reader_translation_target_lang" to R.string.reader_translation_target_lang,
-            "reader_translation_paddle_det_model_id" to R.string.reader_translation_ocr_det_model_selection,
-            "reader_translation_paddle_official_model_id" to R.string.reader_translation_ocr_recognizer_model_selection,
-        )
-        translationKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = translationBreadcrumbs,
-                    destination = SettingsDestination.TranslationSettings,
-                ),
-            )
-        }
-        val translationApiBreadcrumbs = translationBreadcrumbs + context.getString(R.string.ai_api_settings)
-        val translationApiKeys = listOf(
-            "reader_translation_api_provider_preset" to R.string.reader_translation_api_provider_preset,
-            "reader_translation_api_endpoint" to R.string.reader_translation_api_endpoint,
-            "reader_translation_api_key" to R.string.reader_translation_api_key,
-            "reader_translation_api_model" to R.string.reader_translation_api_model,
-            "reader_translation_api_fetch_models" to R.string.reader_translation_api_models_fetch,
-        )
-        translationApiKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = translationApiBreadcrumbs,
-                    destination = SettingsDestination.TranslationApiSettings,
-                ),
-            )
-        }
         val networkStorageBreadcrumbs = listOf(context.getString(R.string.network))
         val networkStorageKeys = listOf(
             "prefetch_content" to R.string.prefetch_content,
@@ -527,21 +345,7 @@ class SettingsSearchHelper @Inject constructor(
         }
 
         val syncBreadcrumbs = listOf(context.getString(R.string.users), context.getString(R.string.sync))
-        val syncKeys = listOf(
-            "sync_settings" to R.string.sync_settings,
-            "sync_server_address" to R.string.server_address,
-        )
-        syncKeys.forEach { (key, titleRes) ->
-            result.add(
-                SettingsItem(
-                    key = key,
-                    title = context.getString(titleRes),
-                    breadcrumbs = syncBreadcrumbs,
-                    destination = SettingsDestination.SyncSettings,
-                ),
-            )
-        }
-
+        
         val cacheLimitsBreadcrumbs = listOf(
             context.getString(R.string.storage_and_network),
             context.getString(R.string.cache_limits),
@@ -606,20 +410,11 @@ class SettingsSearchHelper @Inject constructor(
             )
         }
         val downloadsBreadcrumbs = listOf(context.getString(R.string.downloads))
-        // Users coming from other readers or older builds often search "Local source" / "Local storage".
-        val localContentDirectoriesAliases = listOf(
-            context.getString(R.string.local_source_alias),
-            "Local source",
-            context.getString(R.string.local_manga_directories),
-            context.getString(R.string.local_storage),
-        ).distinct()
         val downloadsKeys = listOf(
             "local_content_directories" to R.string.local_content_directories,
             "downloads_slowdown" to R.string.download_slowdown,
             "pages_dir" to R.string.default_page_save_dir,
             "downloads_format" to R.string.preferred_download_format,
-            "downloads_video_quality" to R.string.download_video_quality,
-            "downloads_novel_images" to R.string.download_novel_images,
             "downloads_metered_network" to R.string.download_over_cellular,
             "pages_dir_ask" to R.string.ask_for_dest_dir_every_time,
             "pages_dir_per_manga" to R.string.pages_save_per_manga_folder,
@@ -631,11 +426,6 @@ class SettingsSearchHelper @Inject constructor(
                     title = context.getString(titleRes),
                     breadcrumbs = downloadsBreadcrumbs,
                     destination = SettingsDestination.DownloadsSettings,
-                    aliases = if (key == "local_content_directories") {
-                        localContentDirectoriesAliases
-                    } else {
-                        emptyList()
-                    },
                 ),
             )
         }

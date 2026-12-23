@@ -85,6 +85,8 @@ fun ChaptersScreen(
      * translating it again: the job must then ignore the renders of the previous run.
      */
     onItemTranslate: ((ChapterListItem, Boolean) -> Unit)? = null,
+    /** Forgets one chapter translation from its row; null hides the action. */
+    onItemClearTranslation: ((ChapterListItem) -> Unit)? = null,
     /** Shows each image chapter's first page when the source gives the chapter no artwork of its own. */
     showFirstPageThumbnails: Boolean = false,
     onHeaderClick: (CollapsibleListHeader) -> Unit,
@@ -102,7 +104,9 @@ fun ChaptersScreen(
     // A translated chapter keeps its translate button; using it again asks before dropping the existing renders.
     val retranslationRequest = remember { mutableStateOf<ChapterListItem?>(null) }
     val requestTranslate: (ChapterListItem) -> Unit = { item ->
-        if (item.isTranslated || item.isTranslationStale) {
+        // A chapter that is only partly translated has nothing to lose: a tap retries the
+        // missing pages instead of asking whether to drop the existing ones.
+        if ((item.isTranslated && item.translationProgress == null) || item.isTranslationStale) {
             retranslationRequest.value = item
         } else {
             onItemTranslate?.invoke(item, false)
@@ -225,6 +229,11 @@ fun ChaptersScreen(
                         onLongClick = { onItemLongClick(item) }, focusRequester = focusRequester,
                         onDownload = if (canDownload) ({ onItemDownload?.invoke(item) }) else null,
                         onTranslate = if (canTranslate) ({ requestTranslate(item) }) else null,
+                        onClearTranslation = if (canTranslate && item.isTranslated) {
+                            ({ onItemClearTranslation?.invoke(item) })
+                        } else {
+                            null
+                        },
                         showFirstPageThumbnail = showFirstPageThumbnails)
                 }
             }

@@ -156,25 +156,7 @@ class SettingsSearchHelperTest {
 		)
 	}
 
-	@Test
-	fun `space settings are included in search index`() {
-		val settings = SettingsSearchHelper(context).inflatePreferences()
-			.filter { it.destination == SettingsDestination.SpacesSettings }
-
-		settings.map { it.key to it.title } shouldContainExactly listOf(
-			"spaces" to "string-${R.string.spaces}",
-			"entity_space_enabled" to "string-${R.string.spaces_enabled}",
-			"entity_space_switcher_position" to "string-${R.string.space_switcher_position}",
-			"add_custom_space" to "string-${R.string.add_custom_space}",
-		)
-		settings.map { it.breadcrumbs } shouldContainExactly listOf(
-			listOf("string-${R.string.users}"),
-			listOf("string-${R.string.users}", "string-${R.string.spaces}"),
-			listOf("string-${R.string.users}", "string-${R.string.spaces}"),
-			listOf("string-${R.string.users}", "string-${R.string.spaces}"),
-		)
-	}
-
+	
 	@Test
 	fun `renamed update reminders are still found by their old name`() {
 		val index = SettingsSearchHelper(context).inflatePreferences()

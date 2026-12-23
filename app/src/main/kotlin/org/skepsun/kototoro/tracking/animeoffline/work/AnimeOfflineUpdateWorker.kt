@@ -93,7 +93,7 @@ class AnimeOfflineUpdateWorker @AssistedInject constructor(
                 )
             },
         )
-        setSmallIcon(android.R.drawable.stat_sys_download)
+        setSmallIcon(R.drawable.koto_ic_stat)
         setOnlyAlertOnce(true)
         setOngoing(true)
         setSilent(true)

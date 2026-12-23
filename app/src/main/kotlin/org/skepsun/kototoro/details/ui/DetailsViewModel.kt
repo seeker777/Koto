@@ -1,6 +1,7 @@
 package org.skepsun.kototoro.details.ui
 
 
+import kotlinx.coroutines.delay
 import org.skepsun.kototoro.tracking.discovery.domain.supportsBinding
 import org.skepsun.kototoro.tracking.discovery.domain.matchesBindingType
 import android.content.Context
@@ -88,12 +89,10 @@ import org.skepsun.kototoro.core.util.ext.awaitCancellable
 import org.skepsun.kototoro.core.util.ext.call
 import org.skepsun.kototoro.core.util.ext.computeSize
 import org.skepsun.kototoro.core.util.ext.onEachWhile
-import org.skepsun.kototoro.details.data.CachedTranslationEntry
 import org.skepsun.kototoro.details.data.ContentDetails
 import org.skepsun.kototoro.details.data.DetailsCoverChoice
 import org.skepsun.kototoro.details.data.DetailsCoverImage
 import org.skepsun.kototoro.details.data.DetailsCoverOptions
-import org.skepsun.kototoro.details.data.DetailsTranslationCache
 import org.skepsun.kototoro.details.domain.BranchComparator
 import org.skepsun.kototoro.details.domain.DetailsInteractor
 import org.skepsun.kototoro.details.domain.DetailsLoadUseCase
@@ -148,7 +147,6 @@ import org.skepsun.kototoro.scrobbling.common.domain.tryScrobble
 import org.skepsun.kototoro.scrobbling.common.domain.model.ScrobblingInfo
 import org.skepsun.kototoro.scrobbling.common.domain.model.ScrobblingStatus
 import org.skepsun.kototoro.stats.data.StatsRepository
-import org.skepsun.kototoro.video.data.VideoDownloadIndex
 import org.skepsun.kototoro.tracking.discovery.domain.TrackingEntitySearchResult
 import org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteCatalog
 import org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteMatchResult
@@ -180,6 +178,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 
 private const val DETAILS_TRACE_TAG = "DetailsTrace"
+
+/** How long a first load may hold the screen before it has to admit the source did not answer. */
+private const val FIRST_LOAD_CAP_MS = 15_000L
 
 private fun Content?.detailsTraceSummary(): String {
     return this?.let {
@@ -315,13 +316,6 @@ private data class ReadingSearchFilterState(
     val errorMessage: String? = null,
 )
 
-private data class TranslationTextUiState(
-    val translatedTitle: String? = null,
-    val translatedDescription: String? = null,
-    val isShowingTranslation: Boolean = false,
-    val hasTranslationCache: Boolean = false,
-)
-
 private data class DetailsHeaderUiState(
     val mangaDetails: ContentDetails? = null,
     val favouriteCategories: Set<FavouriteCategory> = emptySet(),
@@ -349,6 +343,10 @@ data class AniListDetailsSyncFeedback(
 @HiltViewModel
 class DetailsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val translatePageLoader: org.skepsun.kototoro.reader.domain.PageLoader,
+    private val translateChaptersLoader: org.skepsun.kototoro.reader.domain.ChaptersLoader,
+    private val translatePageFetcher:
+        org.skepsun.kototoro.reader.mangatranslate.TranslatePageFetcher,
     private val historyRepository: HistoryRepository,
     private val readingRecordRepository: ReadingRecordRepository,
     bookmarksRepository: BookmarksRepository,
@@ -368,7 +366,6 @@ class DetailsViewModel @Inject constructor(
     private val epubChapterMappingDao: org.skepsun.kototoro.core.db.dao.EpubChapterMappingDao,
     private val localEpubSource: org.skepsun.kototoro.local.epub.LocalEpubSource,
     private val epubStorageManager: org.skepsun.kototoro.local.epub.EpubStorageManager,
-    private val videoDownloadIndex: VideoDownloadIndex,
     private val favouritesRepository: FavouritesRepository,
     mangaRepositoryFactory: org.skepsun.kototoro.core.parser.ContentRepository.Factory,
     private val contentSourcesRepository: ContentSourcesRepository,
@@ -381,7 +378,6 @@ class DetailsViewModel @Inject constructor(
     private val aniListProgressGateway: AniListDetailsProgressGateway,
     private val migrateUseCase: MigrateUseCase,
     private val dataRepository: org.skepsun.kototoro.core.parser.ContentDataRepository,
-    private val detailsTranslationCache: DetailsTranslationCache,
     private val db: org.skepsun.kototoro.core.db.MangaDatabase,
     private val trackingSiteCacheRepository: org.skepsun.kototoro.tracking.discovery.data.TrackingSiteCacheRepository,
     private val trackingSiteDiscoveryService: org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteDiscoveryService,
@@ -392,8 +388,6 @@ class DetailsViewModel @Inject constructor(
     private val spaceContentPolicy: SpaceContentPolicy,
     private val spaceBrowseScope: SpaceBrowseScope,
     private val categoryDisplayPreferences: FavouriteCategoryDisplayPreferences,
-    chapterTranslationStore: org.skepsun.kototoro.reader.translate.data.ChapterTranslationStore,
-    videoQualitySizeProber: org.skepsun.kototoro.video.player.VideoQualitySizeProber,
 ) : ChaptersPagesViewModel(
     settings = settings,
     interactor = interactor,
@@ -403,8 +397,6 @@ class DetailsViewModel @Inject constructor(
     deleteLocalContentUseCase = deleteLocalContentUseCase,
     mangaRepositoryFactory = mangaRepositoryFactory,
     localStorageChanges = localStorageChanges,
-    chapterTranslationStore = chapterTranslationStore,
-    videoQualitySizeProber = videoQualitySizeProber,
 ) {
 
     private val intent = ContentIntent(savedStateHandle)
@@ -417,14 +409,11 @@ class DetailsViewModel @Inject constructor(
     private val originContent = (activeExternalOrigin as? org.skepsun.kototoro.details.ui.model.DetailsOrigin.LocalMangaContent)?.manga
     private val initialContentIntentOverride = activeExternalOrigin?.initialContentIntentOrNull()
     private var loadingJob: Job = Job()
-    private var translateAvailabilityJob: Job? = null
     private var readingSearchJob: Job? = null
     private var sourceBindingsRefreshJob: Job? = null
     private var readingSearchGeneration: Int = 0
     private var allEnabledSourcesLoaded = false
     private var currentLoadIntentOverride: ContentIntent? = initialContentIntentOverride
-    private var translationCacheSourceLang: String? = null
-    private var translationCacheTargetLang: String? = null
     private val activeMangaIdFlow = kotlinx.coroutines.flow.MutableStateFlow(
         activeExternalOrigin?.initialLocalMangaIdOrNull()
             ?: intent.mangaId.takeIf { it != 0L },
@@ -651,11 +640,10 @@ class DetailsViewModel @Inject constructor(
     private val allEnabledSourceInfos = MutableStateFlow<List<ContentSourceInfo>>(emptyList())
     @Volatile
     private var allEnabledSourcesByName: Map<String, org.skepsun.kototoro.parsers.model.ContentSource> = emptyMap()
-    @Volatile
-    private var lastTranslateVisibilityRequest: TranslateVisibilityRequest? = null
     /**
-     * The preset that narrows the reading-source panel: a preset pinned in this panel ([ReadingSearchScopeFilterUiState.
-     * languagePresetId]) wins, otherwise the global browsing preset applies. Only read, never written.
+     * The preset that narrows the reading-source panel: a preset pinned in this panel
+     * ([ReadingSearchScopeFilterUiState.languagePresetId]) wins, otherwise the global
+     * browsing preset applies. Only read, never written.
      */
     private val effectiveReadingSearchPresetId: Flow<Long> = combine(
         settings.observeAsFlow(AppSettings.KEY_ACTIVE_SOURCE_PRESET_ID) {
@@ -665,6 +653,7 @@ class DetailsViewModel @Inject constructor(
     ) { globalPresetId, localPresetId ->
         localPresetId ?: globalPresetId
     }.distinctUntilChanged()
+
     private val activeSourcePreset = effectiveReadingSearchPresetId.mapLatest { presetId ->
         if (presetId > 0L) {
             sourcePresetsRepository.getById(presetId)
@@ -681,17 +670,6 @@ class DetailsViewModel @Inject constructor(
             ?: details?.toContent()?.takeIf { it.isLocal }?.id
     }.distinctUntilChanged()
         .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, null)
-    private val observedVideoDownloadChanges = combine(
-        videoDownloadIndex.changes,
-        currentObservedLocalMangaId,
-    ) { changedContentId, observedLocalMangaId ->
-        changedContentId to observedLocalMangaId
-    }.onEach { (changedContentId, observedLocalMangaId) ->
-        if (changedContentId == observedLocalMangaId) {
-            notifyDownloadChanged()
-        }
-    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, 0L to null)
-
     @Volatile
     private var baseLoadedDetails: ContentDetails? = null
     private val _detailsCoverOptions = MutableStateFlow<DetailsCoverOptions?>(null)
@@ -702,12 +680,6 @@ class DetailsViewModel @Inject constructor(
     private val selectedMetadataSource = MutableStateFlow<MetadataSourceSelection>(initialMetadataSourceSelection())
     private val cachedTrackingDetails = ConcurrentHashMap<String, org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteItemDetails>()
     private val cachedEntityTrackingDetails = ConcurrentHashMap<String, org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteItemDetails>()
-
-    private data class TranslateVisibilityRequest(
-        val targetLanguage: String,
-        val metadataLanguage: String?,
-        val sampleText: String,
-    )
 
     private data class SyntheticContentSource(
         override val name: String,
@@ -729,6 +701,140 @@ class DetailsViewModel @Inject constructor(
         val remoteId: Long,
         val url: String? = null,
     )
+
+    override fun translateChapters(chapterIds: Collection<Long>) {
+        val details = mangaDetails.value ?: return
+        val ids = chapterIds.toList()
+        if (ids.isEmpty()) return
+        val ordered = details.allChapters.filter { it.id in ids }.map { it.id }
+        if (ordered.isEmpty()) return
+        // The page lists are read here, while this screen is still alive. The queue itself then
+        // runs on the translator's own scope, so leaving the screen cannot cancel it and the
+        // foreground service it starts is never dropped between two chapters.
+        viewModelScope.launch {
+            translateChaptersLoader.init(details)
+            val batch = ordered.mapNotNull { chapterId ->
+                if (org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus.isDone(chapterId)) {
+                    return@mapNotNull null
+                }
+                val loaded = runCatching {
+                    translateChaptersLoader.loadSingleChapter(chapterId)
+                }.getOrDefault(false)
+                if (!loaded) {
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
+                        "chapter skipped chapter=$chapterId: could not load",
+                    )
+                    return@mapNotNull null
+                }
+                val pages = runCatching { translateChaptersLoader.getPages(chapterId) }
+                    .getOrDefault(emptyList())
+                if (pages.isEmpty()) {
+                    null
+                } else {
+                    val chapter = details.allChapters.firstOrNull { it.id == chapterId }
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
+                        .ChapterBatch(
+                            chapterId,
+                            pages,
+                            details.toContent().title,
+                            chapter?.number
+                                ?.takeIf { it > 0f }
+                                ?.let { value ->
+                                    if (value % 1f == 0f) value.toInt().toString() else value.toString()
+                                },
+                            chapter?.title,
+                        )
+                }
+            }
+            if (batch.isEmpty()) return@launch
+            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.translateChapters(
+                context,
+                translatePageLoader,
+                details.id,
+                batch,
+                details.toContent().source,
+                translatePageFetcher,
+            )
+        }
+    }
+
+    /**
+     * Rebuilds the translated marks of the chapters on screen from the pages already stored, so a
+     * chapter translated before the sweep fix shows as translated again without being touched.
+     */
+    /**
+     * Packs finished chapters into their one archive each. A chapter that is not packed yet keeps
+     * working from its loose files, so this is a move rather than a prerequisite, and running it
+     * again costs one map lookup per chapter.
+     */
+    private fun packFinishedChapters(chapterIds: Collection<Long>) {
+        val details = mangaDetails.value ?: return
+        val title = details.toContent().title
+        if (title.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val cache = org.skepsun.kototoro.reader.mangatranslate.TranslateCache(context)
+            for (chapterId in chapterIds) {
+                if (!cache.needsPacking(chapterId)) continue
+                val chapter = details.allChapters.firstOrNull { it.id == chapterId } ?: continue
+                val number = chapter.number
+                    .takeIf { it > 0f }
+                    ?.let { value -> if (value % 1f == 0f) value.toInt().toString() else value.toString() }
+                runCatching {
+                    cache.packChapter(title, chapterId, number, chapter.title)
+                }.onSuccess { packed ->
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
+                        "pack chapter=$chapterId from details loose files removed=$packed",
+                    )
+                }.onFailure { error ->
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
+                        "pack chapter=$chapterId from details failed: " +
+                            (error.message ?: error::class.java.simpleName),
+                    )
+                }
+            }
+        }
+    }
+
+    override fun rebuildTranslationMarks(chapterIds: Collection<Long>) {
+        if (chapterIds.isEmpty()) return
+        packFinishedChapters(chapterIds)
+        if (org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.isRebuildDone(context)) return
+        val details = mangaDetails.value ?: return
+        val ids = details.allChapters.filter { it.id in chapterIds }.map { it.id }
+        if (ids.isEmpty()) return
+        org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.setRebuildDone(context)
+        viewModelScope.launch {
+            translateChaptersLoader.init(details)
+            // A chapter with no stored page list has nothing to rebuild, and asking the source for
+            // its pages anyway turned one details screen into hundreds of requests.
+            val marks = org.skepsun.kototoro.reader.mangatranslate.TranslateCache(context)
+            for (chapterId in ids) {
+                if (!marks.hasManifest(chapterId)) continue
+                if (org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
+                        .isDone(chapterId)
+                ) {
+                    continue
+                }
+                try {
+                    val loaded = runCatching {
+                        translateChaptersLoader.loadSingleChapter(chapterId)
+                    }.getOrDefault(false)
+                    if (!loaded) continue
+                    val pages = runCatching { translateChaptersLoader.getPages(chapterId) }
+                        .getOrDefault(emptyList())
+                    if (pages.isEmpty()) continue
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
+                        .rebuildChapter(context, chapterId, pages.map { it.id })
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
+                        "rebuild skipped chapter=$chapterId: ${e.message ?: e::class.java.simpleName}",
+                    )
+                }
+            }
+        }
+    }
 
     private fun String?.normalizedImageUrl(): String? {
         val normalized = this?.trim()?.takeIf { it.isNotBlank() } ?: return null
@@ -1854,62 +1960,6 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    private fun refreshTranslateActionVisibility(metadataLanguage: String?) {
-        if (!settings.isDetailsTranslateButtonVisible) {
-            lastTranslateVisibilityRequest = null
-            translateAvailabilityJob?.cancel()
-            showTranslateAction.value = false
-            return
-        }
-        val targetLanguage = currentTargetLang().takeIf { it.isNotBlank() }?.normalizedLanguageCode()
-        if (targetLanguage.isNullOrBlank()) {
-            lastTranslateVisibilityRequest = null
-            translateAvailabilityJob?.cancel()
-            showTranslateAction.value = false
-            return
-        }
-        if (metadataLanguage != null) {
-            val request = TranslateVisibilityRequest(
-                targetLanguage = targetLanguage,
-                metadataLanguage = metadataLanguage,
-                sampleText = "",
-            )
-            if (lastTranslateVisibilityRequest == request) {
-                return
-            }
-            lastTranslateVisibilityRequest = request
-            translateAvailabilityJob?.cancel()
-            showTranslateAction.value = metadataLanguage != targetLanguage
-            return
-        }
-        val details = mangaDetails.safeValueOrNull()
-        val sampleText = buildString {
-            append(details?.toContent()?.title.orEmpty())
-            if (length < 24) {
-                append(' ')
-                append(details?.description?.toString().orEmpty())
-            }
-        }.trim()
-        val request = TranslateVisibilityRequest(
-            targetLanguage = targetLanguage,
-            metadataLanguage = null,
-            sampleText = sampleText,
-        )
-        if (lastTranslateVisibilityRequest == request) {
-            return
-        }
-        lastTranslateVisibilityRequest = request
-        translateAvailabilityJob?.cancel()
-        translateAvailabilityJob = viewModelScope.launch(Dispatchers.IO) {
-            val detectedLanguage = if (sampleText.isNotBlank()) {
-                detectLanguageViaMlKit(sampleText)?.normalizedLanguageCode()
-            } else {
-                null
-            }
-            showTranslateAction.value = detectedLanguage == null || detectedLanguage != targetLanguage
-        }
-    }
-
     private fun updateSourceOptions() {
         val baseContent: Content?
         val nextState: SourceBindingUiState
@@ -2133,7 +2183,6 @@ class DetailsViewModel @Inject constructor(
             )
         }
         refreshActiveLocalBrowserContent()
-        refreshTranslateActionVisibility(nextState.resolvedMetadataLanguage)
     }
 
     private fun updateSupplementalDetailsState(
@@ -2492,55 +2541,8 @@ class DetailsViewModel @Inject constructor(
 
     val remoteContent = MutableStateFlow<Content?>(null)
 
-    private val cachedTranslatedTitle = MutableStateFlow<String?>(null)
-    private val cachedTranslatedDescription = MutableStateFlow<String?>(null)
-    val isShowingTranslation = MutableStateFlow(false)
-    val hasTranslationCache: StateFlow<Boolean> = combine(
-        cachedTranslatedTitle,
-        cachedTranslatedDescription,
-    ) { title, description ->
-        title != null || description != null
-    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, false)
-    val translatedTitle: StateFlow<String?> = combine(
-        cachedTranslatedTitle,
-        isShowingTranslation,
-    ) { title, isShowing ->
-        title.takeIf { isShowing }
-    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, null)
-    val translatedDescription: StateFlow<String?> = combine(
-        cachedTranslatedDescription,
-        isShowingTranslation,
-    ) { description, isShowing ->
-        description.takeIf { isShowing }
-    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, null)
-    val isTranslating = MutableStateFlow(false)
-    private val translationTextUiState = combine(
-        translatedTitle,
-        translatedDescription,
-        isShowingTranslation,
-        hasTranslationCache,
-    ) { translatedTitle, translatedDescription, isShowingTranslation, hasTranslationCache ->
-        TranslationTextUiState(
-            translatedTitle = translatedTitle,
-            translatedDescription = translatedDescription,
-            isShowingTranslation = isShowingTranslation,
-            hasTranslationCache = hasTranslationCache,
-        )
-    }
-    val translationUiState: StateFlow<TranslationUiState> = combine(
-        translationTextUiState,
-        isTranslating,
-        showTranslateAction,
-    ) { textState, isTranslating, showTranslateAction ->
-        TranslationUiState(
-            translatedTitle = textState.translatedTitle,
-            translatedDescription = textState.translatedDescription,
-            isShowingTranslation = textState.isShowingTranslation,
-            hasTranslationCache = textState.hasTranslationCache,
-            isTranslating = isTranslating,
-            showTranslateAction = showTranslateAction,
-        )
-    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, TranslationUiState())
+    val hasTranslationCache: StateFlow<Boolean> = MutableStateFlow(false)
+    val translationUiState: StateFlow<TranslationUiState> = MutableStateFlow(TranslationUiState())
 
     val historyInfo: StateFlow<HistoryInfo> = combine(
         mangaDetails,
@@ -2768,6 +2770,9 @@ class DetailsViewModel @Inject constructor(
         }
         .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, false)
 
+    /** What the screen shows while it has nothing yet; the loading counter stays out of this. */
+    private val detailsLoadPhase = MutableStateFlow<DetailsLoadPhase>(DetailsLoadPhase.Idle)
+
     private val detailsHeaderUiState = combine(
         mangaDetails,
         favouriteCategories,
@@ -2840,7 +2845,8 @@ class DetailsViewModel @Inject constructor(
             activeLocalBrowserContent = pane.activeLocalBrowserContent,
             isWorkDetails = isWorkDetails,
         )
-    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, DetailsPrimaryUiState())
+    }.combine(detailsLoadPhase) { state, phase -> state.copy(loadPhase = phase) }
+        .stateIn(viewModelScope + Dispatchers.Default, SharingStarted.Eagerly, DetailsPrimaryUiState())
 
     val selectedBranchValue: String?
         get() = selectedBranch.value
@@ -2849,7 +2855,6 @@ class DetailsViewModel @Inject constructor(
         if (initialContentIntentOverride?.mangaId?.takeIf { it != 0L } != null || intent.mangaId != 0L || intent.manga != null) {
             loadingJob = doLoad(force = false)
         }
-        observeTrackingSuggestions()
         launchJob(Dispatchers.Default + SkipErrors) {
             val manga = mangaDetails.firstOrNull { !it?.chapters.isNullOrEmpty() } ?: return@launchJob
             val h = history.firstOrNull()
@@ -2865,11 +2870,6 @@ class DetailsViewModel @Inject constructor(
             mangaDetails.filterNotNull().collect { details ->
                 val override = dataRepository.getOverride(details.id)
                 isMarkedSafe.value = override?.contentRating == org.skepsun.kototoro.parsers.model.ContentRating.SAFE
-            }
-        }
-        launchJob(Dispatchers.Default) {
-            mangaDetails.filterNotNull().collect { details ->
-                restorePersistedTranslation(details)
             }
         }
     }
@@ -4105,9 +4105,20 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    private fun doLoad(force: Boolean) = launchLoadingJob(Dispatchers.Default) {
+    private fun doLoad(force: Boolean): Job = launchLoadingJob(Dispatchers.Default) { doLoadBody(force) }
+
+    private suspend fun doLoadBody(force: Boolean) {
         val localVersionAtLoad = localRefreshMutex.withLock { localRefreshVersion }
         val resolvedIntent = currentLoadIntentOverride ?: intent
+        // The screen reports its own load from here on, capped: a source that never answers must not
+        // leave a placeholder standing for minutes.
+        detailsLoadPhase.value = DetailsLoadPhase.Loading
+        val loadCapJob = viewModelScope.launch {
+            delay(FIRST_LOAD_CAP_MS)
+            detailsLoadPhase.update { phase ->
+                if (phase is DetailsLoadPhase.Loading) DetailsLoadPhase.Failed else phase
+            }
+        }
         val requestedMangaId = resolvedIntent.mangaId.takeIf { it != ContentIntent.ID_NONE }
         Log.i(
             DETAILS_TRACE_TAG,
@@ -4116,7 +4127,7 @@ class DetailsViewModel @Inject constructor(
         )
         if (resolvedIntent.mangaId == 0L && resolvedIntent.manga == null) {
             Log.w(DETAILS_TRACE_TAG, "load.skip reason=emptyIntent")
-            return@launchLoadingJob
+            return
         }
         try {
             detailsLoadUseCase.invoke(resolvedIntent, force)
@@ -4132,6 +4143,10 @@ class DetailsViewModel @Inject constructor(
                     false
                 }
             }.collect { details ->
+                if (details.isLoaded || details.allChapters.isNotEmpty()) {
+                    loadCapJob.cancel()
+                    detailsLoadPhase.value = DetailsLoadPhase.Loaded
+                }
                 if (requestedMangaId != null && activeMangaIdFlow.value != requestedMangaId) {
                     Log.w(
                         DETAILS_TRACE_TAG,
@@ -4183,6 +4198,12 @@ class DetailsViewModel @Inject constructor(
                 }
             }
         } catch (error: Throwable) {
+            loadCapJob.cancel()
+            detailsLoadPhase.value = if (error is CancellationException) {
+                DetailsLoadPhase.Idle
+            } else {
+                DetailsLoadPhase.Failed
+            }
             if (error !is CancellationException) {
                 Log.e(DETAILS_TRACE_TAG, "load.failed force=$force requestedMangaId=$requestedMangaId", error)
             }
@@ -4321,12 +4342,7 @@ class DetailsViewModel @Inject constructor(
      */
     override suspend fun expandEpubChaptersIfNeeded(chapters: List<org.skepsun.kototoro.details.ui.model.ChapterListItem>): List<org.skepsun.kototoro.details.ui.model.ChapterListItem> {
         android.util.Log.d("DetailsViewModel", "expandEpubChaptersIfNeeded: NEW ARCHITECTURE - returning chapters as-is (${chapters.size} chapters)")
-        val manga = mangaDetails.value?.toContent() ?: return chapters
-        val contentType = manga.source.getContentType()
-        if (contentType != ContentType.VIDEO && contentType != ContentType.HENTAI_VIDEO) {
-            return chapters
-        }
-        return chapters.withVideoDownloads(videoDownloadIndex.getDownloadedChapterUris(manga.id), isDownloadedOnly.value)
+        return chapters
     }
 
     fun refreshLocalChapters() {
@@ -4335,6 +4351,15 @@ class DetailsViewModel @Inject constructor(
         if (type == ContentType.MANGA || type == ContentType.HENTAI_MANGA) {
             launchJob(Dispatchers.IO) { onDownloadComplete(null) }
         }
+    }
+
+    override fun removeLocalChaptersFromState(chapterIds: Set<Long>) {
+        super.removeLocalChaptersFromState(chapterIds)
+        // The displayed state is rebuilt from the base, and a load already in flight
+        // keeps the local half only when the version moved: trim both, or a sync
+        // landing during the deletion would put the chapters back until the emit.
+        baseLoadedDetails = baseLoadedDetails?.withoutLocalChapters(chapterIds)
+        localRefreshVersion++
     }
 
     override suspend fun onDownloadComplete(downloadedContent: LocalContent?) = localRefreshMutex.withLock {
@@ -4357,157 +4382,11 @@ class DetailsViewModel @Inject constructor(
         }
     }
 
-    fun translateTitleAndDescription(forceRefresh: Boolean = false) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (!forceRefresh && hasTranslationCache.value) {
-                isShowingTranslation.value = true
-                persistCurrentTranslationState()
-                return@launch
-            }
-            val manga = getContentOrNull() ?: return@launch
-            val title = manga.title
-            val description = mangaDetails.value?.description?.toString() ?: ""
-            if (title.isBlank()) return@launch
+    fun translateTitleAndDescription(forceRefresh: Boolean = false) = Unit
 
-            isTranslating.value = true
-            try {
-                val targetLang = currentTargetLang()
-                val sourceLang = currentSourceLang()
+    fun toggleTranslationDisplay() = Unit
 
-                // Use ML Kit for simple text translation (same as reader pipeline)
-                val translatedTitleText = translateViaMlKit(title, sourceLang, targetLang)
-                val nextTranslatedTitle = translatedTitleText.takeIf { it.isNotBlank() && it != title }
-
-                var nextTranslatedDescription: String? = null
-                if (description.isNotBlank()) {
-                    val translatedDescText = translateViaMlKit(description, sourceLang, targetLang)
-                    nextTranslatedDescription = translatedDescText.takeIf { it.isNotBlank() && it != description }
-                }
-
-                if (nextTranslatedTitle != null || nextTranslatedDescription != null) {
-                    cachedTranslatedTitle.value = nextTranslatedTitle
-                    cachedTranslatedDescription.value = nextTranslatedDescription
-                    isShowingTranslation.value = true
-                    translationCacheSourceLang = sourceLang
-                    translationCacheTargetLang = targetLang
-                    detailsTranslationCache.put(
-                        content = manga,
-                        sourceLang = sourceLang,
-                        targetLang = targetLang,
-                        entry = CachedTranslationEntry(
-                            originalTitle = title,
-                            translatedTitle = nextTranslatedTitle,
-                            originalDescription = description,
-                            translatedDescription = nextTranslatedDescription,
-                            isShowingTranslation = true,
-                        ),
-                    )
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                android.util.Log.e("DetailsViewModel", "Translation failed", e)
-            } finally {
-                isTranslating.value = false
-            }
-        }
-    }
-
-    fun toggleTranslationDisplay() {
-        if (!hasTranslationCache.value) return
-        isShowingTranslation.value = !isShowingTranslation.value
-        persistCurrentTranslationState()
-    }
-
-    fun clearTranslationCache() {
-        clearInMemoryTranslationState()
-    }
-
-    private suspend fun translateViaMlKit(text: String, sourceLang: String, targetLang: String): String {
-        val resolvedSource = if (sourceLang.trim().lowercase() == "auto") {
-            detectLanguageViaMlKit(text) ?: "en"
-        } else {
-            sourceLang
-        }
-        val mlSource = resolveMlKitLang(resolvedSource) ?: return ""
-        val mlTarget = resolveMlKitLang(targetLang) ?: return ""
-
-        val options = com.google.mlkit.nl.translate.TranslatorOptions.Builder()
-            .setSourceLanguage(mlSource)
-            .setTargetLanguage(mlTarget)
-            .build()
-        val translator = com.google.mlkit.nl.translate.Translation.getClient(options)
-        return try {
-            withTimeout(60_000) {
-                translator.downloadModelIfNeeded().awaitCancellable()
-            }
-            withTimeout(15_000) {
-                translator.translate(text).awaitCancellable()
-            }
-        } finally {
-            translator.close()
-        }
-    }
-
-    private suspend fun detectLanguageViaMlKit(text: String): String? {
-        return try {
-            val identifier = com.google.mlkit.nl.languageid.LanguageIdentification.getClient()
-            val lang = withTimeout(5_000) {
-                identifier.identifyLanguage(text).awaitCancellable()
-            }
-            if (lang == "und") null else lang
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun resolveMlKitLang(lang: String): String? {
-        val normalized = lang.trim().lowercase().replace("-", "_")
-        return com.google.mlkit.nl.translate.TranslateLanguage.fromLanguageTag(normalized)
-    }
-
-    private fun restorePersistedTranslation(details: ContentDetails) {
-        val content = details.toContent()
-        val sourceLang = currentSourceLang()
-        val targetLang = currentTargetLang()
-        val originalTitle = content.title
-        val originalDescription = details.description?.toString().orEmpty()
-        val restored = detailsTranslationCache.get(
-            content = content,
-            sourceLang = sourceLang,
-            targetLang = targetLang,
-            originalTitle = originalTitle,
-            originalDescription = originalDescription,
-        )
-        if (restored == null) {
-            clearInMemoryTranslationState()
-            return
-        }
-        cachedTranslatedTitle.value = restored.translatedTitle
-        cachedTranslatedDescription.value = restored.translatedDescription
-        isShowingTranslation.value = restored.isShowingTranslation
-        translationCacheSourceLang = sourceLang
-        translationCacheTargetLang = targetLang
-    }
-
-    private fun persistCurrentTranslationState() {
-        val sourceLang = translationCacheSourceLang ?: return
-        val targetLang = translationCacheTargetLang ?: return
-        val details = mangaDetails.value ?: return
-        val content = details.toContent()
-        if (!hasTranslationCache.value) return
-        detailsTranslationCache.put(
-            content = content,
-            sourceLang = sourceLang,
-            targetLang = targetLang,
-            entry = CachedTranslationEntry(
-                originalTitle = content.title,
-                translatedTitle = cachedTranslatedTitle.value,
-                originalDescription = details.description?.toString().orEmpty(),
-                translatedDescription = cachedTranslatedDescription.value,
-                isShowingTranslation = isShowingTranslation.value,
-            ),
-        )
-    }
+    fun clearTranslationCache() = Unit
 
     private fun trackingEntityOriginToSyntheticContent(
         origin: org.skepsun.kototoro.details.ui.model.DetailsOrigin.TrackingEntity,
@@ -4534,19 +4413,4 @@ class DetailsViewModel @Inject constructor(
         )
     }
 
-    private fun clearInMemoryTranslationState() {
-        cachedTranslatedTitle.value = null
-        cachedTranslatedDescription.value = null
-        isShowingTranslation.value = false
-        translationCacheSourceLang = null
-        translationCacheTargetLang = null
-    }
-
-    private fun currentSourceLang(): String {
-        return settings.readerTranslationSourceLanguage.ifBlank { "auto" }
-    }
-
-    private fun currentTargetLang(): String {
-        return settings.readerTranslationTargetLanguage.ifBlank { "zh" }
-    }
 }

@@ -184,7 +184,7 @@ class CaptchaHandler @Inject constructor(
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setDefaults(0)
                 .setOnlyAlertOnce(true)
-                .setSmallIcon(R.drawable.ic_bot)
+                .setSmallIcon(R.drawable.koto_ic_stat)
                 .setGroup(GROUP_CAPTCHA)
                 .setContentIntent(
                     PendingIntentCompat.getActivities(
@@ -222,7 +222,7 @@ class CaptchaHandler @Inject constructor(
             .setContentTitle(context.getString(R.string.captcha_required))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setDefaults(0)
-            .setSmallIcon(R.drawable.ic_bot)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setGroup(GROUP_CAPTCHA)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)

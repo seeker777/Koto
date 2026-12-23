@@ -11,7 +11,6 @@
 	<uses-permission
 		android:name="android.permission.FOREGROUND_SERVICE"
 		tools:ignore="ForegroundServicesPolicy" />
-	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
 	<uses-permission android:name="android.permission.VIBRATE" />
 	<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -38,9 +37,6 @@
 	<uses-permission
 		android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
 		tools:ignore="AllFilesAccessPolicy,ScopedStorage" />
-	<uses-feature
-		android:name="android.software.leanback"
-		android:required="false" />
 	<uses-feature
 		android:name="android.hardware.touchscreen"
 		android:required="false" />
@@ -161,6 +157,9 @@
 			</intent-filter>
 		</activity>
 		<activity
+			android:name="org.skepsun.kototoro.reader.mangatranslate.TranslateSettingsActivity"
+			android:exported="false" />
+		<activity
 			android:name="org.skepsun.kototoro.reader.ui.ReaderActivity"
 			android:exported="true">
 			<intent-filter>
@@ -182,12 +181,6 @@
 			android:name="com.yalantis.ucrop.UCropActivity"
 			android:exported="false"
 			android:theme="@style/Theme.AppCompat.Light.NoActionBar" />
-		<activity
-			android:name="org.skepsun.kototoro.reader.novel.NovelReaderActivity"
-			android:exported="false"
-			android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
-			android:windowSoftInputMode="adjustResize"
-			android:label="@string/content_type_novel" />
 		<activity
 			android:name="org.skepsun.kototoro.dictionary.DictionaryActivity"
 			android:exported="false" />
@@ -327,10 +320,6 @@
 			android:name="org.skepsun.kototoro.settings.override.OverrideConfigActivity"
 			android:label="@string/edit" />
 		<activity
-			android:name="org.skepsun.kototoro.sync.ui.SyncAuthActivity"
-			android:exported="true"
-			android:label="@string/sync" />
-		<activity
 			android:name="org.skepsun.kototoro.reader.ui.colorfilter.ColorFilterConfigActivity"
 			android:label="@string/color_correction" />
 		<activity
@@ -361,13 +350,6 @@
 			android:name="org.skepsun.kototoro.settings.sources.catalog.SourcesCatalogActivity"
 			android:label="@string/sources_catalog" />
 
-        <activity
-            android:name="org.skepsun.kototoro.video.ui.VideoPlayerActivity"
-            android:exported="false"
-            android:label="@string/content_type_video"
-            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout|uiMode"
-            android:supportsPictureInPicture="true"
-            android:resizeableActivity="true" />
 		<activity
 			android:name="org.skepsun.kototoro.scrobbling.mangabaka.ui.MangaBakaAuthActivity"
 			android:exported="true"
@@ -402,18 +384,6 @@
 				<data android:scheme="kototoro+mangaupdates" />
 			</intent-filter>
 		</activity>
-		<activity
-			android:name="org.skepsun.kototoro.stats.ui.StatsActivity"
-			android:label="@string/reading_stats" />
-		<activity
-			android:name="org.skepsun.kototoro.migration.ui.list.MigrationListActivity"
-			android:label="@string/migration_title" />
-		<activity
-			android:name="org.skepsun.kototoro.migration.ui.sources.MigrationSourcesActivity"
-			android:label="@string/migration_sources_title" />
-		<activity
-			android:name="org.skepsun.kototoro.migration.ui.duplicates.LibraryDuplicatesActivity"
-			android:label="@string/library_duplicates_title" />
 		<activity
 			android:name="org.skepsun.kototoro.settings.about.AppUpdateActivity"
 			android:label="@string/app_update_available" />
@@ -478,11 +448,6 @@
 			android:name="androidx.work.impl.foreground.SystemForegroundService"
 			android:foregroundServiceType="dataSync"
 			tools:node="merge" />
-        <service
-            android:name="org.skepsun.kototoro.reader.novel.tts.TtsService"
-            android:foregroundServiceType="mediaPlayback"
-            android:exported="false"
-            android:label="@string/tts_engine_service_label" />
 		<service
 			android:name="org.skepsun.kototoro.local.ui.LocalChaptersRemoveService"
 			android:foregroundServiceType="dataSync"
@@ -495,6 +460,11 @@
 			android:name="org.skepsun.kototoro.backups.ui.webdav.WebDavAutoRestoreService"
 			android:foregroundServiceType="dataSync"
 			android:label="@string/webdav_auto_restore" />
+		<service
+			android:name="org.skepsun.kototoro.reader.mangatranslate.TranslateService"
+			android:exported="false"
+			android:foregroundServiceType="dataSync"
+			android:label="@string/translate_chapter" />
 		<service
 			android:name="org.skepsun.kototoro.alternatives.ui.AutoFixService"
 			android:foregroundServiceType="dataSync"
@@ -533,39 +503,6 @@
 			android:foregroundServiceType="dataSync"
 			android:label="@string/importing_manga" />
 		<service
-			android:name="org.skepsun.kototoro.sync.ui.SyncAuthenticatorService"
-			android:exported="true"
-			tools:ignore="ExportedService">
-			<intent-filter>
-				<action android:name="android.accounts.AccountAuthenticator" />
-			</intent-filter>
-			<meta-data
-				android:name="android.accounts.AccountAuthenticator"
-				android:resource="@xml/authenticator_sync" />
-		</service>
-		<service
-			android:name="org.skepsun.kototoro.sync.ui.favourites.FavouritesSyncService"
-			android:exported="false"
-			android:label="@string/favourites">
-			<intent-filter>
-				<action android:name="android.content.SyncAdapter" />
-			</intent-filter>
-			<meta-data
-				android:name="android.content.SyncAdapter"
-				android:resource="@xml/sync_favourites" />
-		</service>
-		<service
-			android:name="org.skepsun.kototoro.sync.ui.history.HistorySyncService"
-			android:exported="false"
-			android:label="@string/history">
-			<intent-filter>
-				<action android:name="android.content.SyncAdapter" />
-			</intent-filter>
-			<meta-data
-				android:name="android.content.SyncAdapter"
-				android:resource="@xml/sync_history" />
-		</service>
-		<service
 			android:name="org.skepsun.kototoro.details.service.ContentPrefetchService"
 			android:exported="false"
 			android:label="@string/prefetch_content" />
@@ -582,18 +519,6 @@
 				android:name="android.support.FILE_PROVIDER_PATHS"
 				android:resource="@xml/filepaths" />
 		</provider>
-		<provider
-			android:name="org.skepsun.kototoro.sync.ui.favourites.FavouritesSyncProvider"
-			android:authorities="@string/sync_authority_favourites"
-			android:exported="false"
-			android:label="@string/favourites"
-			android:syncable="true" />
-		<provider
-			android:name="org.skepsun.kototoro.sync.ui.history.HistorySyncProvider"
-			android:authorities="@string/sync_authority_history"
-			android:exported="false"
-			android:label="@string/history"
-			android:syncable="true" />
 		<provider
 			android:name="androidx.startup.InitializationProvider"
 			android:authorities="${applicationId}.androidx-startup"

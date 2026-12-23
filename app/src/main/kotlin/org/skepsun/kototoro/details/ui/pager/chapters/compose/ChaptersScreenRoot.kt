@@ -59,15 +59,7 @@ import org.skepsun.kototoro.details.ui.pager.ChaptersPagesViewModel
 import org.skepsun.kototoro.details.ui.pager.chapters.ChapterGroupsManager
 import org.skepsun.kototoro.details.ui.missingChapterTotal
 import org.skepsun.kototoro.details.ui.withVolumeHeaders
-import org.skepsun.kototoro.local.ui.LocalChaptersRemoveService
-import org.skepsun.kototoro.video.domain.formatVideoSize
-import org.skepsun.kototoro.video.player.MeasuredVideoSize
-import org.skepsun.kototoro.parsers.model.ContentChapter
 import org.skepsun.kototoro.parsers.model.ContentType
-import org.skepsun.kototoro.reader.translate.compose.RemoteTranslationConsentDialog
-import org.skepsun.kototoro.reader.translate.domain.PendingRemoteTranslationConsent
-import org.skepsun.kototoro.reader.translate.domain.RemoteTranslationConsentDecision
-import org.skepsun.kototoro.reader.translate.domain.evaluateRemoteTranslationConsent
 import org.skepsun.kototoro.reader.ui.ReaderNavigationCallback
 
 @Composable
@@ -92,15 +84,8 @@ fun ChaptersScreenRoot(
     val selectedBranch by viewModel.selectedBranch.collectAsStateWithLifecycle(initialValue = null)
     val contentDetails by viewModel.mangaDetails.collectAsStateWithLifecycle(initialValue = null)
     val contentType = contentDetails?.toContent()?.source?.getContentType()
-    val canTranslateChapters = contentType != ContentType.VIDEO && contentType != ContentType.HENTAI_VIDEO
     // Super resolution upscales page images, so it only applies to downloaded image chapters.
-    val isImageContent = canTranslateChapters && contentType != ContentType.NOVEL &&
-        contentType != ContentType.HENTAI_NOVEL
-    val activeTranslationChapterIds by viewModel.activeTranslationChapterIds.collectAsStateWithLifecycle(
-        initialValue = emptySet(),
-    )
-    var qualityProbeResult by remember { mutableStateOf<ChaptersPagesViewModel.QualityProbeResult?>(null) }
-    var pendingRemoteTranslationConsent by remember { mutableStateOf<PendingRemoteTranslationConsent?>(null) }
+    val isImageContent = contentType != ContentType.NOVEL && contentType != ContentType.HENTAI_NOVEL
 
     val appContext = context.applicationContext
     val settings = remember(appContext) { AppSettings(appContext) }
@@ -167,9 +152,6 @@ fun ChaptersScreenRoot(
     }
 
     DisposableEffect(Unit) {
-        viewModel.onShowVideoQualityDialog.observeEvent(lifecycleOwner) { result ->
-            qualityProbeResult = result
-        }
         viewModel.onShowMessage.observeEvent(lifecycleOwner) { messageResId ->
             viewForSnackbar.makeSnackbar(messageResId, Snackbar.LENGTH_LONG).show()
         }
@@ -207,52 +189,11 @@ fun ChaptersScreenRoot(
             }
         }
     }
-    // Videos ask for a quality first; other content asks about metered networks.
+    // 视频功能已移除：下载前只询问计费网络。
     val startDownload: (Set<Long>) -> Unit = remember(router, viewModel) {
         { chapterIds ->
-            val manga = viewModel.mangaDetails.value?.toContent()
-            val type = manga?.source?.getContentType()
-            if (type == ContentType.VIDEO || type == ContentType.HENTAI_VIDEO) {
-                viewModel.probeAndDownload(chapterIds)
-            } else {
-                router.askForDownloadOverMeteredNetwork { allow ->
-                    viewModel.download(chapterIds, allow)
-                }
-            }
-        }
-    }
-    val startTranslation: (Set<Long>, Boolean) -> Unit = remember(
-        context,
-        isImageContent,
-        router,
-        settings,
-        viewModel,
-    ) {
-        { chapterIds, isRetranslation ->
-            val proceed = {
-                router.askForDownloadOverMeteredNetwork { allow ->
-                    viewModel.translate(chapterIds, allow, isRetranslation)
-                }
-            }
-            val isConfigured = settings.readerTranslationApiEndpoint.isNotBlank() ||
-                settings.readerTranslationOnnxModelId.isNotBlank()
-            if (!isConfigured) {
-                proceed()
-            } else {
-                when (
-                    val decision = settings.evaluateRemoteTranslationConsent(
-                        isNovel = !isImageContent,
-                        customProviderLabel = context.getString(R.string.ai_api_provider_custom),
-                    )
-                ) {
-                    RemoteTranslationConsentDecision.Allowed -> proceed()
-                    is RemoteTranslationConsentDecision.RequiresConsent -> {
-                        pendingRemoteTranslationConsent = PendingRemoteTranslationConsent(
-                            request = decision.request,
-                            onConfirm = proceed,
-                        )
-                    }
-                }
+            router.askForDownloadOverMeteredNetwork { allow ->
+                viewModel.download(chapterIds, allow)
             }
         }
     }
@@ -286,33 +227,14 @@ fun ChaptersScreenRoot(
                         viewModel.setBookmarksForChapters(selectedIds, removeExisting = removeBookmarks)
                     }
 
-                    R.id.action_delete -> {
-                        val manga = viewModel.getContentOrNull()
-                        if (manga != null) {
-                            LocalChaptersRemoveService.start(context, manga, deletableChapterIds)
-                            try {
-                                viewForSnackbar.makeSnackbar(
-                                    R.string.chapters_will_removed_background,
-                                    Snackbar.LENGTH_LONG,
-                                ).show()
-                            } catch (e: IllegalArgumentException) {
-                                e.printStackTraceDebug()
-                                Toast.makeText(
-                                    context,
-                                    R.string.chapters_will_removed_background,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        }
-                    }
+                    // No message and no waiting: the rows change now, the files follow.
+                    R.id.action_delete -> viewModel.deleteChapters(deletableChapterIds)
                 }
                 selectedItemIds.clear()
             }
         }
     }
     val selectionState = remember(
-        activeTranslationChapterIds,
-        canTranslateChapters,
         deletableChapterIds,
         downloadableChapterIds,
         handleSelectionAction,
@@ -320,7 +242,6 @@ fun ChaptersScreenRoot(
         router,
         selectedIds,
         selectedItems,
-        startTranslation,
         viewModel,
         visibleSelectableIds,
     ) {
@@ -335,9 +256,28 @@ fun ChaptersScreenRoot(
                 canMarkCurrent = selectedItems.size == 1 && !selectedItems.first().isCurrent,
                 canBookmark = selectedItems.isNotEmpty(),
                 isBookmarkRemoveAction = selectedItems.isNotEmpty() && selectedItems.all { it.isBookmarked },
-                canTranslate = canTranslateChapters && selectedItems.isNotEmpty(),
-                canCancelTranslation = activeTranslationChapterIds.isNotEmpty(),
                 canPrepareSuperResolution = isImageContent && settings.isReaderSuperResolutionEnabled,
+                canTranslate = rowActions.showTranslate,
+                canCancelTranslation = org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
+                    .chapterState.value?.running == true,
+                canClearTranslation = selectedIds.any { id ->
+                    org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
+                        .hasTranslation(id)
+                },
+                onTranslate = {
+                    viewModel.translateChapters(selectedIds.toSet())
+                    selectedItemIds.clear()
+                },
+                onCancelTranslation = {
+                    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.cancelChapter()
+                },
+                onClearTranslation = {
+                    selectedIds.toList().forEach { id ->
+                        org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
+                            .clearChapter(context, id)
+                    }
+                    selectedItemIds.clear()
+                },
                 onClearSelection = { selectedItemIds.clear() },
                 onSelectAll = {
                     selectedItemIds.clear()
@@ -347,8 +287,6 @@ fun ChaptersScreenRoot(
                 onDelete = { handleSelectionAction(R.id.action_delete) },
                 onMarkCurrent = { handleSelectionAction(R.id.action_mark_current) },
                 onBookmark = { handleSelectionAction(R.id.action_bookmark) },
-                onTranslate = { startTranslation(selectedIds, false) },
-                onCancelTranslation = { viewModel.cancelTranslation() },
                 onPrepareSuperResolution = {
                     val chapterIds = selectedIds.toSet()
                     // Only chapters that still need downloading make the network type matter.
@@ -369,38 +307,55 @@ fun ChaptersScreenRoot(
         onSelectionStateChange(selectionState)
     }
 
-    qualityProbeResult?.let { result ->
-        val qualitySizes by viewModel.videoQualitySizes.collectAsStateWithLifecycle()
-        VideoQualityDialog(
-            result = result,
-            sizes = qualitySizes,
-            onDismissRequest = { qualityProbeResult = null },
-            onConfirm = { quality, subtitleSelection ->
-                qualityProbeResult = null
-                router.askForDownloadOverMeteredNetwork { allow ->
-                    viewModel.download(result.snapshot, allow, quality, subtitleSelection)
+        val translationStatus by org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
+            .flow.collectAsStateWithLifecycle(initialValue = emptyMap())
+        LaunchedEffect(collapsedChapters.size) {
+            val chapterIds = collapsedChapters.filterIsInstance<ChapterListItem>()
+                .map { it.chapter.id }
+            org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
+                .prime(context, chapterIds)
+            // A chapter whose pages are all translated already counts as translated, and one
+            // that is half done says so, without translating anything again.
+            org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
+                .reconcile(context, chapterIds)
+            viewModel.rebuildTranslationMarks(chapterIds)
+            // A chapter whose translation was interrupted resumes from the pages still missing.
+            val pending = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
+                .pendingChapters(context)
+            if (pending.isNotEmpty()) {
+                val visible = collapsedChapters.filterIsInstance<ChapterListItem>()
+                    .map { it.chapter.id }
+                    .filter { it in pending }
+                if (visible.isNotEmpty()) viewModel.translateChapters(visible)
+            }
+        }
+        val itemsWithTranslation = remember(collapsedChapters, translationStatus) {
+            if (translationStatus.isEmpty()) {
+                collapsedChapters
+            } else {
+                collapsedChapters.map { item ->
+                    if (item !is ChapterListItem) return@map item
+                    val status = translationStatus[item.chapter.id] ?: return@map item
+                    item.copy(
+                        isTranslated = status.state != org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus.State.RUNNING,
+                        translationProgress = if (
+                            status.state != org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus.State.DONE
+                        ) {
+                            status.progress
+                        } else {
+                            null
+                        },
+                    )
                 }
-            },
-        )
-    }
-
-    pendingRemoteTranslationConsent?.let { pending ->
-        RemoteTranslationConsentDialog(
-            request = pending.request,
-            onConfirm = {
-                settings.recordRemoteTranslationConsent(pending.request.consentKey)
-                pendingRemoteTranslationConsent = null
-                pending.onConfirm()
-            },
-            onDismiss = {
-                pendingRemoteTranslationConsent = null
-            },
-        )
-    }
-
+            }
+        }
         ChaptersScreen(
             requestInitialFocus = requestInitialFocus,
-            items = collapsedChapters,
+            items = itemsWithTranslation,
+            onItemClearTranslation = { item ->
+                org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
+                    .clearChapter(context, item.chapter.id)
+            },
             isGridView = isGridView,
             isScrollEnabled = isScrollEnabled,
             detailsPaneState = detailsPaneState,
@@ -417,8 +372,8 @@ fun ChaptersScreenRoot(
             null
         },
         showFirstPageThumbnails = rowActions.showThumbnails,
-        onItemTranslate = if (canTranslateChapters && rowActions.showTranslate) {
-            { item, isRetranslation -> startTranslation(setOf(item.chapter.id), isRetranslation) }
+        onItemTranslate = if (rowActions.showTranslate) {
+            { item, _ -> viewModel.translateChapters(listOf(item.chapter.id)) }
         } else {
             null
         },
@@ -509,288 +464,4 @@ private fun resolveVisibleSelectionRange(
         return null
     }
     return visibleChapterIds.subList(start, end + 1)
-}
-
-/**
- * The download quality picker. In a compose activity it is drawn in the activity's own window so the panel can use the
- * interface style's glass (see [KototoroGlassDialog]); anywhere else it is the plain platform dialog.
- */
-@Composable
-private fun VideoQualityDialog(
-    result: ChaptersPagesViewModel.QualityProbeResult,
-    sizes: Map<String, MeasuredVideoSize>,
-    onDismissRequest: () -> Unit,
-    onConfirm: (String?, String?) -> Unit,
-) {
-    val activity = LocalContext.current.findActivity() as? BaseComposeActivity
-    if (activity == null) {
-        VideoQualityAlertDialog(result, sizes, onDismissRequest, onConfirm)
-        return
-    }
-    val latestSizes by rememberUpdatedState(sizes)
-    val latestDismiss by rememberUpdatedState(onDismissRequest)
-    val latestConfirm by rememberUpdatedState(onConfirm)
-    DisposableEffect(activity, result) {
-        val key = "video-quality-dialog"
-        activity.showComposeModal(key) {
-            VideoQualityPanel(
-                result = result,
-                sizes = latestSizes,
-                onDismissRequest = { latestDismiss() },
-                onConfirm = { quality, subtitles -> latestConfirm(quality, subtitles) },
-            )
-        }
-        onDispose { activity.dismissComposeModal(key) }
-    }
-}
-
-@Composable
-private fun VideoQualityPanel(
-    result: ChaptersPagesViewModel.QualityProbeResult,
-    sizes: Map<String, MeasuredVideoSize>,
-    onDismissRequest: () -> Unit,
-    onConfirm: (String?, String?) -> Unit,
-) {
-    var quality by remember(result) { mutableStateOf<String?>(null) }
-    var subtitleSelection by remember(result, quality) { mutableStateOf<String?>(null) }
-    KototoroGlassDialog(onDismissRequest = onDismissRequest) {
-        Text(
-            text = stringResource(if (result.snapshot.size > 1) R.string.video_download_batch else R.string.video_quality),
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        VideoDownloadChoices(
-            result, sizes, quality, subtitleSelection, { quality = it }, { subtitleSelection = it },
-            modifier = Modifier.padding(top = 16.dp).weight(1f, fill = false),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TvTextButton(onClick = onDismissRequest) { Text(stringResource(android.R.string.cancel)) }
-            TvTextButton(onClick = { onConfirm(quality, subtitleSelection) }) { Text(stringResource(R.string.download)) }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun VideoDownloadChoices(
-    result: ChaptersPagesViewModel.QualityProbeResult,
-    sizes: Map<String, MeasuredVideoSize>,
-    quality: String?,
-    subtitleSelection: String?,
-    onQualityChange: (String?) -> Unit,
-    onSubtitleChange: (String?) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val defaultName = stringResource(R.string.system_default)
-    val choices = remember(result.qualities) { listOf<String?>(null) + result.qualities }
-    val subtitles = result.subtitlesByQuality[quality].orEmpty()
-    Column(
-        modifier = modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        val stream = quality ?: result.defaultQuality
-        val measured = stream?.let(sizes::get)
-        val summarySize = when {
-            measured == null -> stringResource(R.string.video_download_size_unknown)
-            measured.isEstimated -> stringResource(R.string.video_download_size_estimated, formatVideoSize(measured.bytes))
-            else -> formatVideoSize(measured.bytes)
-        }
-        if (result.snapshot.size > 1) {
-            // Cancel the sample probe on dismissal or when the user changes streams.
-            LaunchedEffect(result, quality) { result.measureBatchSample?.invoke(quality) }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                BatchSummaryChip(stringResource(R.string.video_download_batch_count, result.snapshot.size))
-                BatchSummaryChip(stream?.takeIf(String::isNotBlank) ?: defaultName)
-                BatchSummaryChip(stringResource(R.string.video_download_batch_total_unknown))
-            }
-            if (result.selectedEpisodes.isNotEmpty()) {
-                SelectedDownloadEpisodes(result.selectedEpisodes)
-            }
-            Text(
-                text = stringResource(
-                    R.string.video_download_batch_sample,
-                    result.episodeTitle?.takeIf(String::isNotBlank) ?: stringResource(R.string.video_download_sample),
-                    summarySize,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = stringResource(R.string.video_download_batch_preferences),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            result.episodeTitle?.takeIf(String::isNotBlank)?.let { title ->
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                text = stringResource(
-                    R.string.video_download_episode_summary,
-                    (quality ?: result.defaultQuality)?.takeIf(String::isNotEmpty) ?: defaultName,
-                    summarySize,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { option ->
-                val optionSize = option?.takeIf { result.snapshot.size == 1 }?.let(sizes::get)
-                VideoQualityOptionCard(
-                    label = option ?: defaultName,
-                    size = optionSize?.let { (if (it.isEstimated) "~" else "") + formatVideoSize(it.bytes) },
-                    selected = quality == option,
-                    onClick = { onQualityChange(option) },
-                )
-            }
-        }
-        if (result.snapshot.size > 1 || subtitles.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.video_download_external_subtitles),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                VideoQualityOptionCard(stringResource(R.string.all), null, subtitleSelection == null) {
-                    onSubtitleChange(null)
-                }
-                VideoQualityOptionCard(
-                    stringResource(R.string.none), null, subtitleSelection == VideoDownloadSubtitleSelection.NONE,
-                ) { onSubtitleChange(VideoDownloadSubtitleSelection.NONE) }
-                subtitles.forEach { option ->
-                    VideoQualityOptionCard(option.label, null, subtitleSelection == option.key) {
-                        onSubtitleChange(option.key)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SelectedDownloadEpisodes(episodes: List<ContentChapter>) {
-    var expanded by remember(episodes) { mutableStateOf(false) }
-    val resources = LocalContext.current.resources
-    val shown = if (expanded) episodes else episodes.take(3)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = stringResource(R.string.video_download_selected_episodes),
-            style = MaterialTheme.typography.titleSmall,
-        )
-        shown.forEach { episode ->
-            val title = episode.getLocalizedTitle(resources)
-            val branch = episode.scanlator?.takeIf(String::isNotBlank)
-                ?: episode.branch?.takeIf(String::isNotBlank)
-            Text(
-                text = if (branch == null) title else "$title · $branch",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (episodes.size > 3) {
-            TvTextButton(onClick = { expanded = !expanded }) {
-                Text(stringResource(if (expanded) R.string.show_less else R.string.show_more))
-            }
-        }
-    }
-}
-
-@Composable
-private fun BatchSummaryChip(label: String) {
-    Text(
-        text = label,
-        modifier = Modifier
-            .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSecondaryContainer,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-/** One quality or server as its own edged card, so the entries read as separate choices. */
-@Composable
-private fun VideoQualityOptionCard(
-    label: String,
-    size: String?,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(if (selected) colors.primary.copy(alpha = 0.14f) else colors.onSurface.copy(alpha = 0.05f))
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) colors.primary else colors.onSurface.copy(alpha = 0.18f),
-                shape = shape,
-            )
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = colors.onSurface,
-            modifier = Modifier.padding(start = 12.dp).weight(1f),
-        )
-        size?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(start = 12.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun VideoQualityAlertDialog(
-    result: ChaptersPagesViewModel.QualityProbeResult,
-    sizes: Map<String, MeasuredVideoSize>,
-    onDismissRequest: () -> Unit,
-    onConfirm: (String?, String?) -> Unit,
-) {
-    var quality by remember(result) { mutableStateOf<String?>(null) }
-    var subtitleSelection by remember(result, quality) { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        title = {
-            Text(stringResource(if (result.snapshot.size > 1) R.string.video_download_batch else R.string.video_quality))
-        },
-        text = {
-            VideoDownloadChoices(
-                result, sizes, quality, subtitleSelection, { quality = it }, { subtitleSelection = it },
-            )
-        },
-        confirmButton = {
-            TvTextButton(onClick = { onConfirm(quality, subtitleSelection) }) {
-                Text(text = stringResource(R.string.download))
-            }
-        },
-        dismissButton = {
-            TvTextButton(onClick = onDismissRequest) {
-                Text(text = stringResource(android.R.string.cancel))
-            }
-        },
-    )
 }

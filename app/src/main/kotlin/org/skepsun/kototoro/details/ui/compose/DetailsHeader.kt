@@ -1,6 +1,8 @@
 package org.skepsun.kototoro.details.ui.compose
 
 
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.TextButton
 import org.skepsun.kototoro.core.ui.compose.DetailsSectionHeader
 import org.skepsun.kototoro.core.ui.compose.DetailsSectionDivider
 import org.skepsun.kototoro.core.ui.compose.DetailsMetaStrip
@@ -90,8 +92,6 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropQuality
 import com.kyant.shapes.RoundedRectangle
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.cloudstream.model.CloudstreamSource
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamMetadataCodec
 import org.skepsun.kototoro.core.image.tvboxSearchCoverModel
 import org.skepsun.kototoro.core.model.iconResId
 import org.skepsun.kototoro.core.model.titleResId
@@ -220,6 +220,11 @@ internal fun DetailsHeader(
     onOpenTrackingSuggestion: (org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteMatchResult) -> Unit,
     onIgnoreTrackingSuggestion: (org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteMatchResult, org.skepsun.kototoro.details.ui.SuggestionDismissal) -> Unit,
     onManageTrackingSuggestion: (org.skepsun.kototoro.tracking.discovery.domain.TrackingSiteMatchResult) -> Unit,
+    /** The first load has nothing to draw yet: placeholders must not pretend the screen is ready. */
+    isDetailsLoading: Boolean = false,
+    /** The capped wait is over and the source never answered. */
+    detailsLoadFailed: Boolean = false,
+    onRetryLoad: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val isTvPresentation = LocalUiPresentationConfig.current.isTv
@@ -235,8 +240,9 @@ internal fun DetailsHeader(
     val scrobblingStatuses = stringArrayResource(R.array.scrobbling_statuses)
     val defaultLocale = Locale.getDefault()
     val primaryAuthor = content?.authors?.firstOrNull { it.isNotBlank() }
-    val author = primaryAuthor ?: stringResource(R.string.unknown_author)
-    val hasKnownAuthor = primaryAuthor != null
+    val unknownAuthor = stringResource(R.string.unknown_author)
+    val author = primaryAuthor ?: if (isDetailsLoading) "…" else unknownAuthor
+    val hasKnownAuthor = primaryAuthor != null || isDetailsLoading
     val originalLanguage = metadataLanguageCode
         ?.toLocaleOrNull()
         ?.getDisplayName(defaultLocale)
@@ -251,6 +257,7 @@ internal fun DetailsHeader(
     // progress bar and the continue button say where the reader is.
     val readProgress = historyInfo.readProgress
     val chapterProgressLabel = when {
+        isDetailsLoading -> "…"
         readProgress != null -> "${readProgress.finished}/${historyInfo.totalChapters}"
         historyInfo.totalChapters > 0 -> "0/${historyInfo.totalChapters}"
         else -> "-"
@@ -277,11 +284,6 @@ internal fun DetailsHeader(
         ?.let { Formatter.formatFileSize(context, it) }
     val metadataSourceOption = metadataSourceOptions.firstOrNull { it.isSelected } ?: metadataSourceOptions.firstOrNull()
     val readingSourceOption = readingSourceOptions.firstOrNull { it.isSelected } ?: readingSourceOptions.firstOrNull()
-    val visibleTrackingSuggestion = trackingSuggestion?.takeUnless { suggestion ->
-        linkedTrackingItems.any { linked ->
-            linked.service == suggestion.service && linked.remoteId == suggestion.remoteId
-        }
-    }
     val readingSourceLabelRes = when (resolvedContentType) {
         ContentType.VIDEO,
         ContentType.HENTAI_VIDEO -> R.string.details_playback_source
@@ -394,11 +396,12 @@ internal fun DetailsHeader(
     // The score sits on the cover badge; the rating section below has the breakdown.
     val headerRating = metaRatingValue ?: ratingLabel
 
-    val stateLabel = state?.let { stringResource(it.titleResId) } ?: stringResource(R.string.unknown)
-    val videoSourceMetadata = remember(renderCinemaHero, content?.source, content?.sourceData) {
-        content?.takeIf { renderCinemaHero && it.source is CloudstreamSource }
-            ?.let { CloudstreamMetadataCodec.decodeContent(it.sourceData) }
+    val stateLabel = when {
+        state != null -> stringResource(state.titleResId)
+        isDetailsLoading -> "…"
+        else -> stringResource(R.string.unknown)
     }
+    val videoSourceMetadata: HeaderVideoMetadata? = null
     val suppliedYear = videoSourceMetadata?.year?.takeIf { it > 0 }?.toString()
     val suppliedRuntime = videoSourceMetadata?.durationMinutes?.takeIf { it > 0 }?.let { minutes ->
         when {
@@ -988,17 +991,6 @@ internal fun DetailsHeader(
             }
         }
 
-        visibleTrackingSuggestion?.let { suggestion ->
-            TrackingSuggestionRow(
-                modifier = Modifier.detailsReveal(RevealGroup.Metadata),
-                match = suggestion,
-                onBindClick = { onBindTrackingSuggestion(suggestion) },
-                onOpenClick = { onOpenTrackingSuggestion(suggestion) },
-                onIgnoreClick = { onIgnoreTrackingSuggestion(suggestion, it) },
-                onViewAll = { onManageTrackingSuggestion(suggestion) },
-            )
-        }
-
         if (!showSummaryCards) {
             DetailsSectionDivider(
                 horizontalPadding = 0.dp,
@@ -1038,7 +1030,14 @@ internal fun DetailsHeader(
                 } else {
                     DetailsSectionHeader(title = headingText) { toggle() }
                 }
-                if (isSupplementalMetadataSelected && hasSupplementalMetadataDescription) {
+                if (isDetailsLoading || detailsLoadFailed) {
+                    // Nothing to read yet: say what the screen is waiting on, or that it gave up.
+                    DetailsLoadStatusLine(
+                        sourceName = content?.source?.name,
+                        failed = detailsLoadFailed,
+                        onRetry = onRetryLoad,
+                    )
+                } else if (isSupplementalMetadataSelected && hasSupplementalMetadataDescription) {
                     SupplementalMetadataDescription(properties = visibleSupplementalMetadataProperties)
                 } else {
                     SelectionContainer(
@@ -1281,6 +1280,48 @@ private fun SupplementalMetadataDescription(
                     )
                 }
             }
+        }
+    }
+}
+
+private data class HeaderVideoMetadata(val year: Int?, val durationMinutes: Int?)
+
+/**
+ * What a details screen says while it has nothing to show yet: the source it is waiting on, and once
+ * the capped wait is over, that the source did not answer and a way to ask again.
+ */
+@Composable
+private fun DetailsLoadStatusLine(
+    sourceName: String?,
+    failed: Boolean,
+    onRetry: () -> Unit,
+) {
+    val name = sourceName?.takeIf { it.isNotBlank() } ?: stringResource(R.string.source)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (failed) {
+            Text(
+                text = stringResource(R.string.details_load_failed_source, name),
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(onClick = onRetry) {
+                Text(text = stringResource(R.string.retry))
+            }
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+            )
+            Text(
+                text = stringResource(R.string.details_loading_from_source, name),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }

@@ -90,7 +90,6 @@ internal class ScenePagedTransitionHarness(
      * so a lifecycle case that never sets it is not exercising the path the app takes.
      */
     private var requestedPage by mutableStateOf<Int?>(null)
-    private var smoothRequest by mutableStateOf(false)
     private lateinit var scenario: ActivityScenario<IdleProbeActivity>
     private lateinit var imageLoader: ImageLoader
     private lateinit var fixture: File
@@ -163,8 +162,6 @@ internal class ScenePagedTransitionHarness(
                     reportCount.incrementAndGet()
                 },
                 requestedPage = requestedPage,
-                requestedPageSmooth = smoothRequest,
-                onPageRequestInterrupted = { requestedPage = null },
                 zoomMode = zoomMode,
                 isAnimationEnabled = isAnimationEnabled,
                 pageAnimation = pageAnimation,
@@ -177,14 +174,11 @@ internal class ScenePagedTransitionHarness(
      * Requests a page the way the host does on a layout rebuild: through the `requestedPage` prop,
      * not by recomposing with a different launch page.
      */
-    fun requestPage(index: Int?, smooth: Boolean = false) {
+    fun requestPage(index: Int) {
         awaitStateQuiet()
-        smoothRequest = smooth
         requestedPage = index
-        if (!smooth) SystemClock.sleep(600)
+        SystemClock.sleep(600)
     }
-
-    fun hasPendingRequest(): Boolean = requestedPage != null
 
     /**
      * Changes the reader's viewport without recreating the activity or the composition, i.e. the

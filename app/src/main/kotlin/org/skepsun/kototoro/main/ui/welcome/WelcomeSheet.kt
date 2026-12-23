@@ -239,12 +239,6 @@ private fun WelcomeContent(
                             onListToDetailsTransitionChange = viewModel::setListToDetailsTransition,
                             onPanoramaAnimationChange = viewModel::setPanoramaAnimationEnabled,
                         )
-                        WelcomeSpacesStep(
-                            spacesEnabled = spacesEnabled,
-                            onSpacesEnabledChange = viewModel::setSpacesEnabled,
-                            spaceSwitcherPosition = spaceSwitcherPosition,
-                            onSpaceSwitcherPositionChange = viewModel::setSpaceSwitcherPosition,
-                        )
                     }
 
                     WIZARD_PAGE_DONE -> WelcomeDoneStep(
@@ -704,44 +698,6 @@ private fun WelcomePermissionRow(
                 modifier = Modifier.tvFocusable(shape = ButtonDefaults.shape, addFocusTarget = false),
             ) {
                 Text(actionLabel)
-            }
-        }
-    }
-}
-
-@Composable
-private fun WelcomeSpacesStep(
-    spacesEnabled: Boolean,
-    onSpacesEnabledChange: (Boolean) -> Unit,
-    spaceSwitcherPosition: SpaceSwitcherPosition,
-    onSpaceSwitcherPositionChange: (SpaceSwitcherPosition) -> Unit,
-) {
-    WizardSectionCard(
-        title = stringResource(R.string.welcome_spaces_title),
-        summary = stringResource(R.string.welcome_spaces_summary),
-    ) {
-        WelcomeSwitchRow(
-            title = stringResource(R.string.spaces_enabled),
-            summary = stringResource(R.string.spaces_enabled_summary),
-            checked = spacesEnabled,
-            onCheckedChange = onSpacesEnabledChange,
-            enabled = true,
-        )
-        if (spacesEnabled) {
-            Text(
-                text = stringResource(R.string.space_switcher_position),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SpaceSwitcherPosition.entries.forEach { position ->
-                    WizardFilterChip(
-                        selected = position == spaceSwitcherPosition,
-                        enabled = true,
-                        onClick = { onSpaceSwitcherPositionChange(position) },
-                        label = { Text(stringResource(position.labelResId())) },
-                    )
-                }
             }
         }
     }

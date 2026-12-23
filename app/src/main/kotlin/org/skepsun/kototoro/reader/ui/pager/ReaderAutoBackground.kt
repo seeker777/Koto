@@ -6,15 +6,7 @@ import android.graphics.Bitmap
 internal object ReaderAutoBackground {
 
     fun resolve(bitmap: Bitmap): Int {
-        if (bitmap.config != Bitmap.Config.HARDWARE) {
-            return resolve(bitmap.width, bitmap.height, bitmap::getPixel)
-        }
-        val softwareBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return LIGHT_COLOR
-        return try {
-            resolve(softwareBitmap.width, softwareBitmap.height, softwareBitmap::getPixel)
-        } finally {
-            softwareBitmap.recycle()
-        }
+        return resolve(bitmap.width, bitmap.height, bitmap::getPixel)
     }
 
     internal fun merge(first: Int, second: Int?): Int {

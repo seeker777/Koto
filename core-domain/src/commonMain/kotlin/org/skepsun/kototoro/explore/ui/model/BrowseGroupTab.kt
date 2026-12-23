@@ -32,23 +32,27 @@ sealed class BrowseGroupTab(
 
     companion object {
         /**
-         * Get all available tabs in order
+         * Get all available tabs in order.
+         *
+         * 本构建只保留漫画：[Novel] 与 [Video] 仍作为类型保留（旧备份、遗留偏好可能引用它们），
+         * 但不再出现在任何标签选择器中。
          */
         fun getAllTabs(): List<BrowseGroupTab> = listOf(
             All,
             Content,
-            Novel,
-            Video,
         )
 
         /**
-         * Find tab by ID
+         * Find tab by ID. 已移除的小说/视频标签回落到漫画标签，
+         * 避免恢复旧偏好后选中一个不存在的标签。
          */
-        fun fromId(id: String): BrowseGroupTab = when (id) {
+        fun fromId(id: String): BrowseGroupTab = Content
+
+        @Suppress("unused")
+        private fun fromIdOriginal(id: String): BrowseGroupTab = when (id) {
             "all" -> All
             "manga" -> Content
-            "novel" -> Novel
-            "video" -> Video
+            "novel", "video" -> Content
             // Legacy IDs now fall back to All
             "json", "mihon", "aniyomi" -> All
             else -> All
@@ -66,7 +70,7 @@ sealed class BrowseGroupTab(
      * Check if this tab matches a content group
      */
     fun matchesContentGroup(group: ContentGroup): Boolean = when (this) {
-        All -> true
+        All -> group == ContentGroup.MANGA || group == ContentGroup.HENTAI_MANGA
         Content -> group == ContentGroup.MANGA || group == ContentGroup.HENTAI_MANGA
         Novel -> group == ContentGroup.NOVEL || group == ContentGroup.HENTAI_NOVEL
         Video -> group == ContentGroup.VIDEO || group == ContentGroup.HENTAI_VIDEO
@@ -81,7 +85,7 @@ sealed class BrowseGroupTab(
      * appear under the Novel/Video chips.
      */
     fun matchesContentType(type: ContentType): Boolean = when (this) {
-        All -> true
+        All -> type != ContentType.NOVEL && type != ContentType.HENTAI_NOVEL && type != ContentType.VIDEO && type != ContentType.HENTAI_VIDEO
         Content -> type == ContentType.MANGA ||
             type == ContentType.MANHWA ||
             type == ContentType.MANHUA ||
@@ -92,8 +96,8 @@ sealed class BrowseGroupTab(
             type == ContentType.ARTIST_CG ||
             type == ContentType.GAME_CG ||
             type == ContentType.HENTAI_MANGA
-        Novel -> type == ContentType.NOVEL || type == ContentType.HENTAI_NOVEL
-        Video -> type == ContentType.VIDEO || type == ContentType.HENTAI_VIDEO
+        Novel -> false
+        Video -> false
     }
 
     /**
@@ -102,8 +106,7 @@ sealed class BrowseGroupTab(
      * switching to Novel/Video doesn't page through thousands of other rows.
      */
     fun allowedContentTypes(): Set<ContentType>? = when (this) {
-        All -> null
-        Content -> setOf(
+        All, Content -> setOf(
             ContentType.MANGA,
             ContentType.MANHWA,
             ContentType.MANHUA,
@@ -115,8 +118,7 @@ sealed class BrowseGroupTab(
             ContentType.GAME_CG,
             ContentType.HENTAI_MANGA,
         )
-        Novel -> setOf(ContentType.NOVEL, ContentType.HENTAI_NOVEL)
-        Video -> setOf(ContentType.VIDEO, ContentType.HENTAI_VIDEO)
+        Novel, Video -> emptySet()
     }
 
     /**

@@ -12,16 +12,12 @@ import org.skepsun.kototoro.core.ui.theme.KototoroTheme
 fun ReaderSettingsRoute(
     settings: AppSettings,
     onReaderTapActionsClick: () -> Unit,
-    onReaderAiSettingsEntryClick: () -> Unit,
     onReplaceRulesClick: () -> Unit,
     onDictionaryRulesClick: () -> Unit,
-    initialNovelPage: Boolean = false,
 ) {
     ReaderSettingsScreen(
         settings = settings,
-        initialNovelPage = initialNovelPage,
         onReaderTapActionsClick = onReaderTapActionsClick,
-        onReaderAiSettingsEntryClick = onReaderAiSettingsEntryClick,
         onReplaceRulesClick = onReplaceRulesClick,
         onDictionaryRulesClick = onDictionaryRulesClick,
     )

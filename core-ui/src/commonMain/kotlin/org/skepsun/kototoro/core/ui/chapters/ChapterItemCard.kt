@@ -2,6 +2,7 @@ package org.skepsun.kototoro.core.ui.chapters
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,6 +14,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.disabled
@@ -22,6 +25,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.skepsun.kototoro.reader.ui.compose.design.ReaderPanelIcons
+
+/**
+ * The frame around a selected chapter: the app blue on a light surface, a lighter blue on a
+ * dark one, so the selection reads the same way in either theme.
+ */
+@Composable
+private fun selectionOutline(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF7FB2FF) else Color(0xFF0059C9)
 
 /** Resolved presentation only; chapter identity, resources and persistence stay in each host. */
 @Immutable
@@ -69,8 +80,10 @@ fun ChapterListCard(
             // Inset so a highlighted row reads as a card rather than an edge-to-edge band.
             .padding(horizontal = 8.dp)
             .then(when {
-                isSelected -> Modifier.background(
-                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = .5f), RoundedCornerShape(8.dp))
+                // A deliberate blue frame around the row, no fill. The pale fill it
+                // used to be read as a tint rather than a selection.
+                isSelected -> Modifier.border(
+                    BorderStroke(2.dp, selectionOutline()), RoundedCornerShape(8.dp))
                 // The small marker alone is hard to spot while scanning a long list.
                 item.isCurrent -> Modifier.background(
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = .45f), RoundedCornerShape(12.dp))
@@ -121,34 +134,8 @@ fun ChapterListCard(
                 Icon(ReaderPanelIcons.Storage, "Downloaded", tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 8.dp).size(24.dp))
             }
-            if (item.isTranslated || item.isTranslationStale) {
-                // A filled chip, so the "translated" mark cannot be mistaken for the row's translate button.
-                Box(
-                    modifier = Modifier
-                        .padding(start = 8.dp)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (item.isTranslationStale) {
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = ReaderPanelIcons.Translate,
-                        contentDescription = if (item.isTranslationStale) {
-                            "Translated with older settings"
-                        } else {
-                            "Translated"
-                        },
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
+            // The translated state is drawn once, by the row's own translate control: a second
+            // chip here put two marks side by side.
         }
         actions?.invoke(this)
     }
@@ -188,11 +175,10 @@ fun ChapterGridCard(
     Card(
         modifier = Modifier.fillMaxWidth().aspectRatio(if (thumbnail == null) 1f else thumbnailAspectRatio),
         shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)),
-        // A thumbnail covers the container colour, so selection also needs the bookmark cards' thick border.
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .5f)),
+        // r80: selection is a deliberate dark frame, not a fill, so the artwork underneath stays readable.
         border = when {
-            isSelected -> BorderStroke(4.dp, MaterialTheme.colorScheme.primary)
+            isSelected -> BorderStroke(3.dp, selectionOutline())
             isCurrentHighlighted -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
             !item.isUnread -> null
             else -> CardDefaults.outlinedCardBorder()
@@ -207,9 +193,6 @@ fun ChapterGridCard(
             }
             if (thumbnail != null) {
                 thumbnail()
-                if (isSelected) {
-                    Box(Modifier.matchParentSize().background(MaterialTheme.colorScheme.primary.copy(alpha = .3f)))
-                }
             } else {
                 Text(item.title, style = titleStyle, color = titleColor, maxLines = 1, textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.Center))

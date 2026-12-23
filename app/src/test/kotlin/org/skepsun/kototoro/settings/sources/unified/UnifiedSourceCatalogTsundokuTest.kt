@@ -8,7 +8,6 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import org.skepsun.kototoro.aniyomi.AniyomiExtensionManager
-import org.skepsun.kototoro.cloudstream.runtime.CloudstreamRuntimeManager
 import org.skepsun.kototoro.core.db.MangaDatabase
 import org.skepsun.kototoro.core.jsonsource.JsonSourceManager
 import org.skepsun.kototoro.core.prefs.AppSettings
@@ -100,7 +99,6 @@ private fun testTsundokuRepository(
         aniyomiExtensionManager = mockk<AniyomiExtensionManager>(relaxed = true),
         ireaderExtensionManager = mockk<IReaderExtensionManager>(relaxed = true),
         tsundokuExtensionManager = tsundokuExtensionManager,
-        cloudstreamRuntimeManager = mockk<CloudstreamRuntimeManager>(relaxed = true),
         json = Json,
     )
 }

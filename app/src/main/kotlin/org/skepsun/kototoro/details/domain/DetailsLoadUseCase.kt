@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import org.skepsun.kototoro.core.model.getContentType
 import org.skepsun.kototoro.core.model.isManga
 import org.skepsun.kototoro.core.model.isLocal
@@ -42,10 +43,39 @@ import org.skepsun.kototoro.parsers.util.runCatchingCancellable
 import javax.inject.Inject
 
 internal fun Content.hasCompleteDetailsSnapshot(): Boolean {
-    return !chapters.isNullOrEmpty() && description != null
+    // A stored chapter list is enough to draw the screen. Requiring a description sent every title
+    // whose source has none to the network on every open, and offline that meant sitting out the
+    // request timeout before the chapters could be shown.
+    return !chapters.isNullOrEmpty()
 }
 
 private const val DETAILS_TRACE_TAG = "DetailsTrace"
+
+/** How long a refresh may hold the details flow before the stored snapshot is left on screen. */
+private const val REFRESH_TIMEOUT_MS = 15_000L
+
+/** How long opening a title waits on the saved-copy lookup before drawing without it. */
+private const val LOCAL_LOOKUP_CAP_MS = 2_000L
+
+/** How long a late saved copy may still arrive and add its downloaded marks. */
+private const val LOCAL_LATE_CAP_MS = 5_000L
+
+/** Where a details load spent its time, in the log and in the translation trail he can show us. */
+private fun recordDetailsTiming(
+    manga: Content,
+    chapters: Int,
+    localMs: Long,
+    cachedMs: Long,
+    remoteMs: Long,
+    loadStartMs: Long,
+    snapshotMs: Long = -1L,
+) {
+    val line = "details source=${manga.source.name} chapters=$chapters local=${localMs}ms " +
+        "cached=${cachedMs}ms remote=${remoteMs}ms snapshot=${snapshotMs}ms " +
+        "total=${SystemClock.elapsedRealtime() - loadStartMs}ms"
+    android.util.Log.i(DETAILS_TRACE_TAG, line)
+    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.timing(line)
+}
 
 /** Komiic keeps its GraphQL comic id in `Content.url`; see [DetailsLoadUseCase.repairLostKomiicIdentity]. */
 private const val KOMIIC_SOURCE_NAME = "KOMIIC"
@@ -186,16 +216,49 @@ class DetailsLoadUseCase @Inject constructor(
         force: Boolean,
         savedContent: LocalContent?,
     ) = coroutineScope {
-        val localContent = savedContent ?: localContentRepository.findSavedContent(manga, withDetails = true)
+        val loadStartMs = SystemClock.elapsedRealtime()
+        // The saved-copy lookup used to finish before the source was even asked, so a
+        // slow download folder stood in series in front of the network request. It now
+        // runs beside the fetch, fast paths only, and the screen waits on it briefly.
+        val localDeferred = async {
+            val localStartMs = SystemClock.elapsedRealtime()
+            val found = savedContent ?: localContentRepository.findSavedContent(
+                manga,
+                withDetails = true,
+                allowSlowScan = false,
+            )
+            found to (SystemClock.elapsedRealtime() - localStartMs)
+        }
+        val cachedStartMs = SystemClock.elapsedRealtime()
         val cachedStoredContent = if (!force && manga.id != 0L) {
             mangaDataRepository.findContentById(manga.id, withChapters = true)
         } else {
             null
         }
+        val cachedMs = SystemClock.elapsedRealtime() - cachedStartMs
         val hasCachedDetails = !force && cachedStoredContent?.hasCompleteDetailsSnapshot() == true
 
         val isOfflineOrRestricted = !force && networkState.isOfflineOrRestricted()
         val skipNetworkLoad = !force && (isOfflineOrRestricted || hasCachedDetails)
+        // Ask the source now, while the saved-copy lookup is still running: the two
+        // waits overlap instead of adding up. A stored chapter list needs no fetch.
+        var remoteMs = -1L
+        val remoteDeferred = if (hasCachedDetails) {
+            null
+        } else {
+            async {
+                val remoteStartMs = SystemClock.elapsedRealtime()
+                getDetails(
+                    seed = manga,
+                    force = force,
+                    hasCoverOverride = override?.coverUrl?.takeIfUsableImageUri() != null,
+                ).also { remoteMs = SystemClock.elapsedRealtime() - remoteStartMs }
+            }
+        }
+        val localResult = withTimeoutOrNull(LOCAL_LOOKUP_CAP_MS) { localDeferred.await() }
+        val localContent = localResult?.first
+        val localMs = localResult?.second ?: -1L
+        val localTimedOut = localResult == null
         val hasAlternativeCover = override?.coverUrl?.takeIfUsableImageUri() != null ||
             localContent?.manga?.coverUrl?.takeIfUsableImageUri() != null ||
             localContent?.manga?.largeCoverUrl?.takeIfUsableImageUri() != null
@@ -234,6 +297,15 @@ class DetailsLoadUseCase @Inject constructor(
                         isLoaded = true,
                     ),
                 )
+                remoteDeferred?.cancel()
+                recordDetailsTiming(
+                    manga,
+                    (resolvedCachedStoredContent ?: manga).chapters?.size ?: 0,
+                    localMs,
+                    cachedMs,
+                    0L,
+                    loadStartMs,
+                )
                 return@coroutineScope
             } else if (hasCachedDetails) {
                 val cachedDetails = expandEpubChaptersIfNeeded(checkNotNull(resolvedCachedStoredContent))
@@ -246,16 +318,46 @@ class DetailsLoadUseCase @Inject constructor(
                         isLoaded = true,
                     ),
                 )
+                recordDetailsTiming(manga, cachedDetails.chapters?.size ?: 0, localMs, cachedMs, 0L, loadStartMs)
+                if (localTimedOut) {
+                    val lateLocal = withTimeoutOrNull(LOCAL_LATE_CAP_MS) { localDeferred.await() }?.first
+                    if (lateLocal != null) {
+                        emit(
+                            ContentDetails(
+                                manga = cachedDetails,
+                                localContent = lateLocal,
+                                override = override,
+                                description = cachedDetails.description?.parseAsHtml(withImages = true),
+                                isLoaded = true,
+                            ),
+                        )
+                    } else {
+                        localDeferred.cancel()
+                    }
+                }
                 return@coroutineScope
             }
         }
 
-        val remoteDeferred = async {
-            getDetails(
-                seed = manga,
-                force = force,
-                hasCoverOverride = override?.coverUrl?.takeIfUsableImageUri() != null,
-            )
+        // Whatever is stored goes on screen before the source is asked for anything: a dead link
+        // must never hold the chapter list behind a socket.
+        var showedStoredDetails = false
+        if (!skipNetworkLoad) {
+            val cached = resolvedCachedStoredContent
+            if (cached != null && !cached.chapters.isNullOrEmpty()) {
+                emit(
+                    ContentDetails(
+                        manga = expandEpubChaptersIfNeeded(cached),
+                        localContent = localContent,
+                        override = override,
+                        description = (cached.description
+                            ?: localContent?.manga?.description
+                            ?: manga.description)?.parseAsHtml(withImages = true),
+                        isLoaded = true,
+                    ),
+                )
+                showedStoredDetails = true
+            }
         }
         if (localContent != null) {
             emit(
@@ -268,7 +370,16 @@ class DetailsLoadUseCase @Inject constructor(
                 ),
             )
         }
-        val remoteResult = remoteDeferred.await()
+        val remoteResult = withTimeoutOrNull(REFRESH_TIMEOUT_MS) { checkNotNull(remoteDeferred).await() } ?: run {
+            remoteDeferred?.cancel()
+            if (showedStoredDetails || localContent != null) {
+                // The stored chapters are already on screen: a slow source ends the refresh, not
+                // the screen.
+                localDeferred.cancel()
+                return@coroutineScope
+            }
+            Result.failure(java.io.IOException("details refresh timed out"))
+        }
         android.util.Log.d(
             DETAILS_TRACE_TAG,
             "loadRemote: remoteDeferred completed for mangaId=${manga.id}, success=${remoteResult.isSuccess}, exception=${remoteResult.exceptionOrNull()?.javaClass?.simpleName}",
@@ -281,7 +392,9 @@ class DetailsLoadUseCase @Inject constructor(
             remoteResult.getOrThrow()
         }
         if (remoteDetails != null) {
+            val snapshotStartMs = SystemClock.elapsedRealtime()
             val storedDetails = mangaDataRepository.updateContentSnapshot(remoteDetails)
+            val snapshotMs = SystemClock.elapsedRealtime() - snapshotStartMs
             android.util.Log.d(
                 DETAILS_TRACE_TAG,
                 "loadRemote: remote details ready, mangaId=${storedDetails.id}, chapters=${storedDetails.chapters?.size ?: 0}, localChapters=${localContent?.manga?.chapters?.size ?: 0}",
@@ -296,6 +409,32 @@ class DetailsLoadUseCase @Inject constructor(
                     isLoaded = true,
                 ),
             )
+            recordDetailsTiming(
+                manga,
+                storedDetails.chapters?.size ?: 0,
+                localMs,
+                cachedMs,
+                remoteMs,
+                loadStartMs,
+                snapshotMs,
+            )
+            if (localTimedOut) {
+                val lateLocal = withTimeoutOrNull(LOCAL_LATE_CAP_MS) { localDeferred.await() }?.first
+                if (lateLocal != null) {
+                    emit(
+                        ContentDetails(
+                            manga = storedDetails,
+                            localContent = lateLocal,
+                            override = override,
+                            description = (storedDetails.description
+                                ?: lateLocal.manga.description)?.parseAsHtml(withImages = true),
+                            isLoaded = true,
+                        ),
+                    )
+                } else {
+                    localDeferred.cancel()
+                }
+            }
         } else if (localContent != null) {
             // Network failed but we have local content — mark as loaded with local data
             emit(

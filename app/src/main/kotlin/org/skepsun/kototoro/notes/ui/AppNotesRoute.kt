@@ -6,9 +6,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import android.widget.Toast
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.skepsun.kototoro.R
 import org.skepsun.kototoro.core.nav.AppRouter
 import org.skepsun.kototoro.notes.domain.BookNoteItem
 import org.skepsun.kototoro.reader.ui.ReaderState
@@ -21,6 +24,7 @@ fun AppNotesRoute(
     viewModel: NotesViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
 
     BackHandler(enabled = uiState.selectedMangaId != null) {
         viewModel.clearSelectedBook()
@@ -44,15 +48,7 @@ fun AppNotesRoute(
                 onJumpToReader = { content, item ->
                     when (item) {
                         is BookNoteItem.NovelHighlight -> {
-                            val state = ReaderState(chapterId = item.chapterId, page = 0, scroll = 0)
-                            appRouter.openReader(
-                                manga = content,
-                                state = state,
-                                markingId = item.id,
-                                startOffset = item.startOffset,
-                                endOffset = item.endOffset,
-                                selectedText = item.text,
-                            )
+                            Toast.makeText(context, R.string.operation_not_supported, Toast.LENGTH_SHORT).show()
                         }
                         is BookNoteItem.BookmarkEntry -> {
                             val state = ReaderState(chapterId = item.chapterId, page = item.page, scroll = 0)
@@ -63,7 +59,7 @@ fun AppNotesRoute(
                             appRouter.openReader(manga = content, state = state)
                         }
                         is BookNoteItem.VideoNote -> {
-                            appRouter.openVideo(manga = content, chapterId = item.chapterId, positionMs = item.positionMs)
+                            Toast.makeText(context, R.string.operation_not_supported, Toast.LENGTH_SHORT).show()
                         }
                     }
                 },

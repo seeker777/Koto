@@ -212,7 +212,7 @@ class OnlineFontLoader @Inject constructor(
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setContentTitle(applicationContext.getString(R.string.font_downloads))
             .setContentText(message)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setOnlyAlertOnce(true)
             .setAutoCancel(status !is OnlineFontDownloadStatus.Downloading)

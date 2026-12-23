@@ -1,5 +1,9 @@
 package org.skepsun.kototoro.details.ui.pager.chapters.compose
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.BoxScope
@@ -14,8 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.pointer.pointerInput
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import java.text.NumberFormat
@@ -60,6 +67,8 @@ fun ChapterListCard(
     onDownload: (() -> Unit)? = null,
     /** Shows a translate button at the end of the row; null hides it. */
     onTranslate: (() -> Unit)? = null,
+    /** Long press on that button forgets the chapter translation; null disables it. */
+    onClearTranslation: (() -> Unit)? = null,
     /** Falls back to the chapter's first page when the source gives it no artwork. */
     showFirstPageThumbnail: Boolean = false,
 ) = SharedChapterListCard(
@@ -79,10 +88,18 @@ fun ChapterListCard(
             // Whatever the row ends with has nothing to its right. Without the guard RIGHT scrolls
             // the tab pager onto the next tab instead of simply stopping at the last button.
             val translateEndsTheRow = onDownload == null
-            onTranslate?.let { translate ->
+            // Only a chapter that has a translation (or one on its way) wears a mark: the filled
+            // badge, its partial dot, or the progress ring. The outline icon that used to sit on
+            // every row is gone; translating still lives in the selection toolbar and its menu.
+            val showTranslateMark = item.isTranslated || item.isTranslationStale ||
+                item.translationProgress != null
+            (if (showTranslateMark) onTranslate else null)?.let { translate ->
                 IconButton(
                     onClick = translate,
                     modifier = Modifier.size(40.dp)
+                        .pointerInput(onClearTranslation) {
+                            detectTapGestures(onLongPress = { onClearTranslation?.invoke() })
+                        }
                         .tvFocusable(shape = CircleShape, addFocusTarget = false)
                         .then(if (translateEndsTheRow) Modifier.tvHorizontalEdgeGuard(blockRight = true) else Modifier),
                 ) {
@@ -96,6 +113,39 @@ fun ChapterListCard(
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant,
                         )
+                    } else if (item.isTranslated) {
+                        // A finished chapter wears a filled badge, the way Kototoro marks it: it is
+                        // translated and it reads without a network. A chapter that finished with a
+                        // page it could not translate keeps the same badge with a marker dot, so it
+                        // reads as done and never as busy.
+                        val partial = item.translationProgress != null
+                        Box(
+                            modifier = Modifier.size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_translate),
+                                contentDescription = stringResource(R.string.translate_chapter),
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            if (partial) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.tertiary)
+                                        .border(
+                                            1.5.dp,
+                                            MaterialTheme.colorScheme.surface,
+                                            CircleShape,
+                                        ),
+                                )
+                            }
+                        }
                     } else {
                         Icon(
                             painter = painterResource(R.drawable.ic_translate),

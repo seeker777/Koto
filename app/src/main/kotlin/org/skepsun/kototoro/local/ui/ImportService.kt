@@ -106,7 +106,7 @@ class ImportService : CoroutineIntentService() {
             .setSilent(true)
             .setOngoing(true)
             .setProgress(0, 0, true)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.koto_ic_stat)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .build()
@@ -152,7 +152,7 @@ class ImportService : CoroutineIntentService() {
         }
         notification.setContentTitle(title)
             .setContentText(applicationContext.getString(R.string.import_completed_hint))
-            .setSmallIcon(R.drawable.ic_stat_done)
+            .setSmallIcon(R.drawable.koto_ic_stat)
         NotificationCompat.BigTextStyle(notification)
             .bigText(applicationContext.getString(R.string.import_completed_hint))
         return notification.build()
@@ -166,7 +166,7 @@ class ImportService : CoroutineIntentService() {
             .setAutoCancel(true)
         notification.setContentTitle(applicationContext.getString(R.string.error_occurred))
             .setContentText(error.getDisplayMessage(applicationContext.resources))
-            .setSmallIcon(android.R.drawable.stat_notify_error)
+            .setSmallIcon(R.drawable.koto_ic_stat)
         ErrorReporterReceiver.getNotificationAction(
             context = applicationContext,
             e = error,

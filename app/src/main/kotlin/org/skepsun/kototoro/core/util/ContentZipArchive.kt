@@ -3,6 +3,7 @@ package org.skepsun.kototoro.core.util
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import okio.FileHandle
 import okio.FileMetadata
 import okio.FileSystem
@@ -24,6 +25,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipInputStream
 
 /**
@@ -56,6 +58,12 @@ class ContentZipArchive private constructor(
         runCatching { channel.close() }
         runCatching { descriptor.close() }
     }
+
+    private val initialSizeBytes: Long = runCatching { channel.size() }.getOrDefault(-1L)
+
+    /** True when the document changed size since open: it was rewritten under this archive. */
+    internal fun hasChangedSize(): Boolean =
+        runCatching { channel.size() }.getOrDefault(-1L) != initialSizeBytes
 
     private inner class ChannelFileSystem : FileSystem() {
 
@@ -118,6 +126,88 @@ class ContentZipArchive private constructor(
 
         private val ARCHIVE_PATH = "/archive".toPath()
 
+        // Koto r46: reading a SAF CBZ opened the archive (provider IPC +
+        // central-directory parse) for every page, several times per page.
+        // Keep the last few archives open, refcounted so an archive is never
+        // closed under a live entry stream, and drop one after a minute idle
+        // or when the document changed size (rewritten under the same URI).
+        private const val MAX_CACHED_ARCHIVES = 3
+        private const val CACHED_ARCHIVE_IDLE_MS = 60_000L
+
+        private class CachedArchive(val archive: ContentZipArchive) {
+            var refs = 0
+            var retired = false
+            var lastUsedMs = SystemClock.elapsedRealtime()
+        }
+
+        private val cacheLock = Any()
+        private val archiveCache = LinkedHashMap<String, CachedArchive>(16, 0.75f, true)
+
+        @Blocking
+        private fun acquireCached(resolver: ContentResolver, underlyingUri: Uri): CachedArchive? {
+            val key = underlyingUri.toString()
+            synchronized(cacheLock) {
+                val now = SystemClock.elapsedRealtime()
+                val iterator = archiveCache.entries.iterator()
+                while (iterator.hasNext()) {
+                    val cached = iterator.next().value
+                    if (cached.refs == 0 && now - cached.lastUsedMs > CACHED_ARCHIVE_IDLE_MS) {
+                        iterator.remove()
+                        cached.archive.close()
+                    }
+                }
+                archiveCache[key]?.let { cached ->
+                    if (!cached.archive.hasChangedSize()) {
+                        cached.refs++
+                        cached.lastUsedMs = now
+                        return cached
+                    }
+                    archiveCache.remove(key)
+                    cached.retired = true
+                    if (cached.refs == 0) cached.archive.close()
+                }
+            }
+            val archive = open(resolver, underlyingUri) ?: return null
+            try {
+                // Parse the central directory now: a corrupt archive fails here,
+                // exactly as when openEntry first touched fileSystem, and is
+                // never cached.
+                archive.fileSystem
+            } catch (e: Throwable) {
+                archive.close()
+                throw e
+            }
+            val fresh = CachedArchive(archive)
+            synchronized(cacheLock) {
+                archiveCache[key]?.let { existing ->
+                    if (!existing.archive.hasChangedSize()) {
+                        existing.refs++
+                        existing.lastUsedMs = SystemClock.elapsedRealtime()
+                        archive.close()
+                        return existing
+                    }
+                }
+                fresh.refs = 1
+                archiveCache[key] = fresh
+                while (archiveCache.size > MAX_CACHED_ARCHIVES) {
+                    val eldest = archiveCache.entries.firstOrNull { it.value.refs == 0 } ?: break
+                    archiveCache.remove(eldest.key)
+                    eldest.value.archive.close()
+                }
+                return fresh
+            }
+        }
+
+        private fun releaseCached(cached: CachedArchive) {
+            synchronized(cacheLock) {
+                cached.refs--
+                cached.lastUsedMs = SystemClock.elapsedRealtime()
+                if (cached.refs == 0 && cached.retired) {
+                    cached.archive.close()
+                }
+            }
+        }
+
         /** Opens [uri] (a document, not a `zip+content` entry URI) for random access, or null when it cannot seek. */
         @Blocking
         fun open(resolver: ContentResolver, uri: Uri): ContentZipArchive? {
@@ -162,19 +252,25 @@ class ContentZipArchive private constructor(
         @Blocking
         fun openEntry(resolver: ContentResolver, uri: Uri): InputStream {
             val entryName = uri.fragment ?: throw IOException("ZIP URI has no entry name: $uri")
-            open(resolver, uri.toUnderlyingZipUri())?.let { archive ->
+            acquireCached(resolver, uri.toUnderlyingZipUri())?.let { cached ->
                 val stream = try {
-                    archive.fileSystem.source(entryName.toZipEntryPath()).buffer().inputStream()
+                    synchronized(cached.archive) {
+                        cached.archive.fileSystem.source(entryName.toZipEntryPath()).buffer().inputStream()
+                    }
                 } catch (e: Throwable) {
-                    archive.close()
+                    releaseCached(cached)
                     throw e
                 }
                 return object : FilterInputStream(stream) {
+                    private val released = AtomicBoolean(false)
+
                     override fun close() {
                         try {
                             super.close()
                         } finally {
-                            archive.close()
+                            if (released.compareAndSet(false, true)) {
+                                releaseCached(cached)
+                            }
                         }
                     }
                 }
@@ -199,8 +295,12 @@ class ContentZipArchive private constructor(
         @Blocking
         fun entrySize(resolver: ContentResolver, uri: Uri): Long? {
             val entryName = uri.fragment ?: return null
-            open(resolver, uri.toUnderlyingZipUri())?.use { archive ->
-                return archive.fileSystem.metadataOrNull(entryName.toZipEntryPath())?.size
+            acquireCached(resolver, uri.toUnderlyingZipUri())?.let { cached ->
+                try {
+                    return cached.archive.fileSystem.metadataOrNull(entryName.toZipEntryPath())?.size
+                } finally {
+                    releaseCached(cached)
+                }
             }
             val input = resolver.openInputStream(uri.toUnderlyingZipUri()) ?: return null
             return ZipInputStream(input.buffered()).use { zip ->
