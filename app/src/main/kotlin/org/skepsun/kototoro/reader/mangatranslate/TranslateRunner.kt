@@ -62,6 +62,21 @@ object TranslateRunner {
     @Volatile
     private var aiPausedUntil: Long = 0L
 
+    /** Chapter downloads and boundary repairs call the AI one at a time: rate limits are real. */
+    private val aiGate = Mutex()
+
+    /** Reader page boundaries already checked this session, "upperId|lowerId". */
+    private val boundaryAttempts = ConcurrentHashMap.newKeySet<String>()
+
+    /** One stored form (fast or AI) of a page pair at a cut boundary. */
+    private data class BoundaryForm(
+        val tag: String,
+        val keyA: String,
+        val keyB: String,
+        val blocksA: List<TranslateBlock>,
+        val blocksB: List<TranslateBlock>,
+    )
+
     /** Remembered from the reader pipeline, so a whole chapter can be translated without a view. */
     @Volatile
     private var loader: PageLoader? = null
@@ -161,8 +176,18 @@ object TranslateRunner {
         val previous = (index - 1 downTo 0).firstOrNull {
             !pages[it].isChapterBreak && pages[it].chapterId == chapterId
         } ?: return emptyList()
+        return storedContext(context, pages[previous].id, config, overlay)
+    }
+
+    /** Stored previous-page context by page id, for chapter runs the reader list does not hold. */
+    private fun storedContext(
+        context: Context,
+        previousId: Long,
+        config: AiConfig,
+        overlay: Boolean,
+    ): List<Pair<String, String>> {
+        if (previousId == 0L) return emptyList()
         val store = cache(context)
-        val previousId = pages[previous].id
         val aiBlocks = store.read(store.key(previousId, overlay, aiTag(config)))?.first
             ?: store.read(store.key(previousId, !overlay, aiTag(config)))?.first
         if (aiBlocks != null) {
@@ -177,6 +202,16 @@ object TranslateRunner {
             ?.map { it.original to "" }
             ?: emptyList()
     }
+
+    /** The AI tag the current provider/model settings name, whether or not AI is selected. */
+    private fun settingsAiTag(context: Context): String = aiTag(
+        AiConfig(
+            provider = TranslateSettings.aiProvider(context),
+            model = TranslateSettings.aiModel(context),
+            endpoint = TranslateSettings.aiEndpoint(context),
+            apiKey = "",
+        ),
+    )
 
     /**
      * The last bubbles of the previous page of this chapter, source text
@@ -214,6 +249,7 @@ object TranslateRunner {
         pages: List<ContentPage>,
         session: TranslateSession,
         overlay: Boolean,
+        aiConfig: AiConfig? = null,
     ) {
         val fixes = try {
             session.reviewCollected(
@@ -231,38 +267,48 @@ object TranslateRunner {
             var bitmap: Bitmap? = null
             try {
                 val store = cache(context)
-                val key = store.key(pageId, overlay, FAST_TAG)
-                val stored = store.read(key)?.first ?: continue
                 val bySource = pageFixes.associate { it.first.source to it.second }
-                val updated = stored.map { block ->
-                    val fix = bySource[block.original.trim()]
-                    if (fix == null) {
-                        block
-                    } else {
-                        val guarded = TranslateTextCleanup.guardOutput(block.original, fix)
-                        if (guarded.isBlank()) block else block.copy(translated = guarded)
+                // The fix lands on every stored form of the page -- the fast
+                // page that packs into the CBZ and the AI page hydrate
+                // prefers -- or the unreviewed form would resurface.
+                val tags = listOfNotNull(FAST_TAG, aiConfig?.let { aiTag(it) })
+                var loaded: Bitmap? = null
+                for (tag in tags) {
+                    val key = store.key(pageId, overlay, tag)
+                    if (store.isArchivedKey(key)) continue
+                    val stored = store.read(key)?.first ?: continue
+                    val updated = stored.map { block ->
+                        val fix = bySource[block.original.trim()]
+                        if (fix == null) {
+                            block
+                        } else {
+                            val guarded = TranslateTextCleanup.guardOutput(block.original, fix)
+                            if (guarded.isBlank()) block else block.copy(translated = guarded)
+                        }
+                    }.toMutableList()
+                    // A bubble the free engine left blank was never stored.
+                    for ((item, fix) in pageFixes) {
+                        val block = item.block ?: continue
+                        if (updated.any { it.original.trim() == item.source }) continue
+                        val guarded = TranslateTextCleanup.guardOutput(item.source, fix)
+                        if (guarded.isNotBlank()) updated.add(block.copy(translated = guarded))
                     }
-                }.toMutableList()
-                // A bubble the free engine left blank was never stored.
-                for ((item, fix) in pageFixes) {
-                    val block = item.block ?: continue
-                    if (updated.any { it.original.trim() == item.source }) continue
-                    val guarded = TranslateTextCleanup.guardOutput(item.source, fix)
-                    if (guarded.isNotBlank()) updated.add(block.copy(translated = guarded))
+                    if (updated == stored) continue
+                    if (loaded == null) loaded = loadBitmap(context, loader, page)
+                    val image = loaded ?: break
+                    publish(
+                        context,
+                        image,
+                        pageId,
+                        updated.sortedWith(compareBy({ it.top }, { it.left })),
+                        overlay,
+                        key,
+                        TranslateStore.mutable(pageId),
+                        "r62 review",
+                        pinned = tag == FAST_TAG || store.isPinned(key),
+                    )
                 }
-                if (updated == stored) continue
-                bitmap = loadBitmap(context, loader, page) ?: continue
-                publish(
-                    context,
-                    bitmap,
-                    pageId,
-                    updated.sortedWith(compareBy({ it.top }, { it.left })),
-                    overlay,
-                    key,
-                    TranslateStore.mutable(pageId),
-                    "r62 review",
-                    pinned = true,
-                )
+                bitmap = loaded
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -300,6 +346,7 @@ object TranslateRunner {
         session: TranslateSession,
         overlay: Boolean,
         touched: Set<Long>,
+        aiConfig: AiConfig? = null,
     ) {
         var upper: Bitmap? = null
         var upperIndex = -1
@@ -323,7 +370,7 @@ object TranslateRunner {
                     ) {
                         val outcome = repairOneBoundary(
                             context, pages[i], pages[i + 1], first, second,
-                            session, overlay, i,
+                            session, overlay, i, aiConfig, pinned = true,
                         )
                         if (outcome >= 1) triggered++
                         if (outcome >= 2) repaired++
@@ -352,6 +399,139 @@ object TranslateRunner {
         )
     }
 
+    /**
+     * x2: the same cut repair while reading page by page. A finished page
+     * checks its two boundaries; a boundary is only read across when the
+     * neighbour is already translated and the stored blocks say a bubble
+     * may be cut there, so a normal page pays nothing -- no neighbour
+     * image is even loaded. Each boundary is checked once a session; a
+     * neighbour that is not ready yet is retried when it finishes.
+     */
+    private fun scheduleBoundaryRepair(context: Context, loader: PageLoader, page: ContentPage) {
+        if (!TranslateSettings.isEnabled(context)) return
+        val pages = ReaderPageListHolder.pages
+        val index = pages.indexOfFirst { it.id == page.id }
+        if (index < 0) return
+        val chapterId = pages[index].chapterId
+        val previous = (index - 1 downTo 0).firstOrNull {
+            !pages[it].isChapterBreak && pages[it].chapterId == chapterId
+        }
+        val next = (index + 1 until pages.size).firstOrNull {
+            !pages[it].isChapterBreak && pages[it].chapterId == chapterId
+        }
+        val pairs = listOfNotNull(
+            previous?.let { it to index },
+            next?.let { index to it },
+        )
+        for ((upper, lower) in pairs) {
+            val pageA = pages[upper].toContentPage()
+            val pageB = pages[lower].toContentPage()
+            val attempt = "${pageA.id}|${pageB.id}"
+            if (!boundaryAttempts.add(attempt)) continue
+            scope.launch {
+                try {
+                    repairReaderBoundary(context, loader, pageA, pageB, upper, attempt)
+                } catch (e: CancellationException) {
+                    boundaryAttempts.remove(attempt)
+                    throw e
+                } catch (e: Throwable) {
+                    // Kept as it was: the pages already read correctly apart
+                    // from the cut, and a retry loop would cost more.
+                    TranslateStore.timing(
+                        "x2 boundary pages=${pageA.id}/${pageB.id} kept as it was: " +
+                            (e.message ?: e::class.java.simpleName),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun repairReaderBoundary(
+        context: Context,
+        loader: PageLoader,
+        pageA: ContentPage,
+        pageB: ContentPage,
+        index: Int,
+        attempt: String,
+    ) {
+        if (!isOnline(context)) {
+            // The crossing bubble still needs a translator; retry online.
+            boundaryAttempts.remove(attempt)
+            return
+        }
+        val store = cache(context)
+        val overlay = TranslateSettings.isOverlayBackground(context)
+        val config = aiConfig(context)
+        // A neighbour still translating (its AI page not landed yet) is
+        // retried from its own finish, never repaired half-way.
+        if (jobs[pageA.id]?.isActive == true || jobs[pageB.id]?.isActive == true) {
+            boundaryAttempts.remove(attempt)
+            return
+        }
+        fun stored(page: ContentPage, tag: String): List<TranslateBlock>? =
+            store.read(store.key(page.id, overlay, tag))?.first
+                ?: if (tag == FAST_TAG && store.hasNoText(page.id)) emptyList() else null
+        val blocksA = stored(pageA, FAST_TAG)
+        val blocksB = stored(pageB, FAST_TAG)
+        if (blocksA == null || blocksB == null) {
+            boundaryAttempts.remove(attempt)
+            return
+        }
+        if (store.isArchivedKey(store.key(pageA.id, overlay, FAST_TAG)) ||
+            store.isArchivedKey(store.key(pageB.id, overlay, FAST_TAG))
+        ) {
+            return
+        }
+        // Cheap gate first, on stored blocks alone: widths are unknown
+        // until an image loads, so edge proximity is judged in page
+        // fractions here and exactly inside repairOneBoundary. A bubble
+        // hard against the cut, or lines on both sides of it, passes;
+        // anything else never loads the neighbour.
+        val aiTag = config?.let { aiTag(it) } ?: settingsAiTag(context)
+        val forms = listOfNotNull(
+            blocksA to blocksB,
+            stored(pageA, aiTag)?.let { a -> stored(pageB, aiTag)?.let { b -> a to b } },
+        )
+        val suspicious = forms.any { (a, b) ->
+            a.any { it.bottom <= 1.001f && 1f - it.bottom <= 0.04f } ||
+                b.any { it.top >= -0.001f && it.top <= 0.04f } ||
+                a.any { upper ->
+                    b.any { lower ->
+                        val gap = (1f - upper.bottom) + lower.top
+                        gap >= -0.01f && gap <= 0.10f &&
+                            minOf(upper.right, lower.right) > maxOf(upper.left, lower.left)
+                    }
+                }
+        }
+        if (!suspicious) return
+        var bitmapA: Bitmap? = null
+        var bitmapB: Bitmap? = null
+        try {
+            bitmapA = loadBitmap(context, loader, pageA)
+            bitmapB = loadBitmap(context, loader, pageB)
+            val first = bitmapA
+            val second = bitmapB
+            if (first == null || second == null || first.isRecycled || second.isRecycled) {
+                boundaryAttempts.remove(attempt)
+                return
+            }
+            val session = TranslateSession(
+                context,
+                mangaId = TranslateSettings.currentMangaId(context),
+                sourceLanguage = TranslateSettings.sourceLanguage(context),
+                title = ReaderPageListHolder.mangaTitle,
+                immediateReview = config == null,
+            )
+            repairOneBoundary(
+                context, pageA, pageB, first, second, session, overlay, index,
+                config, pinned = false,
+            )
+        } finally {
+            bitmapA?.let { if (!it.isRecycled) it.recycle() }
+            bitmapB?.let { if (!it.isRecycled) it.recycle() }
+        }
+    }
+
     /** 0 = not triggered, 1 = read across the cut, 2 = a bubble was made whole. */
     private suspend fun repairOneBoundary(
         context: Context,
@@ -362,6 +542,8 @@ object TranslateRunner {
         session: TranslateSession,
         overlay: Boolean,
         index: Int,
+        aiConfig: AiConfig? = null,
+        pinned: Boolean = true,
     ): Int {
         // One strip cut in slices: same width, or the pages are not one strip.
         if (bitmapA.width != bitmapB.width) return 0
@@ -371,21 +553,44 @@ object TranslateRunner {
         if (width < 200 || heightA < 200 || heightB < 200) return 0
         if (width.toLong() * (heightA + heightB) > 12_000_000L) return 0
         val store = cache(context)
-        val keyA = store.key(pageA.id, overlay, FAST_TAG)
-        val keyB = store.key(pageB.id, overlay, FAST_TAG)
+        val fastKeyA = store.key(pageA.id, overlay, FAST_TAG)
+        val fastKeyB = store.key(pageB.id, overlay, FAST_TAG)
         // An archived page is Ahmed's finished chapter, never redrawn here.
-        if (store.isArchivedKey(keyA) || store.isArchivedKey(keyB)) return 0
+        if (store.isArchivedKey(fastKeyA) || store.isArchivedKey(fastKeyB)) return 0
         // A page with neither blocks nor a no-text mark failed its own run:
         // writing a bridge-only page over it would hide the rest forever.
-        val blocksA = store.read(keyA)?.first
+        val fastA = store.read(fastKeyA)?.first
             ?: if (store.hasNoText(pageA.id)) emptyList() else return 0
-        val blocksB = store.read(keyB)?.first
+        val fastB = store.read(fastKeyB)?.first
             ?: if (store.hasNoText(pageB.id)) emptyList() else return 0
-        val nearCut = blocksNearCut(blocksA, blocksB, width, heightA, heightB)
+        // Every stored form of the pair is repaired, not only the fast
+        // one: hydrate prefers the AI page, so a fast-only repair would
+        // stay invisible exactly where Ahmed reads. The AI form joins
+        // only when both pages have it; a half-AI pair keeps its fast
+        // repair and the AI page it already had.
+        val aiTag = aiConfig?.let { aiTag(it) } ?: settingsAiTag(context)
+        val aiKeyA = store.key(pageA.id, overlay, aiTag)
+        val aiKeyB = store.key(pageB.id, overlay, aiTag)
+        val aiA = if (store.isArchivedKey(aiKeyA)) null else store.read(aiKeyA)?.first
+        val aiB = if (store.isArchivedKey(aiKeyB)) null else store.read(aiKeyB)?.first
+        val aiForm = if (aiA != null && aiB != null) {
+            BoundaryForm(aiTag, aiKeyA, aiKeyB, aiA, aiB)
+        } else {
+            null
+        }
+        val fastForm = BoundaryForm(FAST_TAG, fastKeyA, fastKeyB, fastA, fastB)
+        // Written in display order: the form hydrate would show is drawn
+        // last, so the reader state ends on that form's repaired page.
+        val forms = if (aiConfig != null) {
+            listOfNotNull(fastForm, aiForm)
+        } else {
+            listOfNotNull(aiForm, fastForm)
+        }
+        val nearCut = forms.any { blocksNearCut(it.blocksA, it.blocksB, width, heightA, heightB) }
         val inkCrosses = if (nearCut) false else inkAcrossCut(bitmapA, bitmapB)
         TranslateStore.timing(
             "r69 boundary=$index pages=${pageA.id}/${pageB.id} " +
-                "blocks=${blocksA.size}/${blocksB.size} near=$nearCut ink=$inkCrosses",
+                "blocks=${fastA.size}/${fastB.size} near=$nearCut ink=$inkCrosses",
         )
         if (!nearCut && !inkCrosses) {
             return 0
@@ -411,8 +616,10 @@ object TranslateRunner {
         // From here every box is pixels of the stitched pair, cut at heightA.
         val cropTop = (heightA - up).toFloat()
         val cropHeight = (up + down).toFloat()
-        val originals = blocksA.map { toPairPixels(it, width, heightA, 0f) } +
-            blocksB.map { toPairPixels(it, width, heightB, heightA.toFloat()) }
+        val originals = forms.flatMap { form ->
+            form.blocksA.map { toPairPixels(it, width, heightA, 0f) } +
+                form.blocksB.map { toPairPixels(it, width, heightB, heightA.toFloat()) }
+        }
         val crossing = read.map { block ->
             block.copy(
                 left = block.left * width,
@@ -445,16 +652,57 @@ object TranslateRunner {
             TranslateStore.timing("r69 boundary=$index triggered, nothing crosses")
             return 1
         }
-        // Only the new bubbles are translated, through the page's own free
-        // path. No page id: this is not a page, and the chapter session
-        // must not lose a real page's context or doubts to it.
-        val whole = engine.translateBlocks(
-            crossing,
-            TranslateSettings.sourceLanguage(context),
-            TranslateSettings.TARGET_LANGUAGE,
-            session,
-            0L,
-        ).filter { it.translated.isNotBlank() }
+        // Only the new bubbles are translated. When the AI engine is the
+        // selected one and its form of the pair is being repaired, the
+        // crossing bubble goes through the AI too -- one small call, only
+        // on a triggered boundary, serialised and pause-aware -- and any
+        // AI failure falls back to the page's own free path. No page id:
+        // this is not a page, and the chapter session must not lose a
+        // real page's context or doubts to it.
+        var whole: List<TranslateBlock> = emptyList()
+        if (aiConfig != null && aiForm != null) {
+            whole = try {
+                if (System.currentTimeMillis() < aiPausedUntil) {
+                    throw IllegalStateException("ai rate limited")
+                }
+                val texts = aiGate.withLock {
+                    ai.translate(
+                        aiConfig,
+                        crossing.map { it.original },
+                        storedContext(context, pageA.id, aiConfig, overlay),
+                        ReaderPageListHolder.mangaTitle,
+                        glossary = session.glossaryFor(crossing.map { it.original }),
+                    )
+                }
+                crossing.mapIndexedNotNull { i, block ->
+                    val guarded = TranslateTextCleanup.guardOutput(
+                        block.original,
+                        texts.getOrNull(i)?.trim().orEmpty(),
+                    )
+                    if (guarded.isBlank()) null else block.copy(translated = guarded)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e.message?.contains("429") == true) {
+                    aiPausedUntil = System.currentTimeMillis() + AI_PAUSE_MS
+                }
+                TranslateStore.timing(
+                    "x2 boundary=$index ai crossing failed, free path: " +
+                        (e.message ?: e::class.java.simpleName),
+                )
+                emptyList()
+            }
+        }
+        if (whole.isEmpty()) {
+            whole = engine.translateBlocks(
+                crossing,
+                TranslateSettings.sourceLanguage(context),
+                TranslateSettings.TARGET_LANGUAGE,
+                session,
+                0L,
+            ).filter { it.translated.isNotBlank() }
+        }
         if (whole.isEmpty()) {
             TranslateStore.timing("r69 boundary=$index crossing untranslated, kept")
             return 1
@@ -463,70 +711,86 @@ object TranslateRunner {
             val pixels = toPairPixels(block, width, height, offset)
             return whole.any { overlapShareOfSmaller(it, pixels) > 0.20f }
         }
-        val keptA = blocksA.filter { !replaced(it, heightA, 0f) }
-        val keptB = blocksB.filter { !replaced(it, heightB, heightA.toFloat()) }
-        // The whole bubble is stored on both pages, each in its own
-        // coordinates, so it can reach past the edge (below 0 or past 1):
-        // either page redrawn alone still knows the bubble entire.
-        val newA = (keptA + whole.map { fromPairPixels(it, width, heightA, 0f) })
-            .sortedWith(compareBy({ it.top }, { it.left }))
-        val newB = (keptB + whole.map {
-            fromPairPixels(it, width, heightB, heightA.toFloat())
-        }).sortedWith(compareBy({ it.top }, { it.left }))
-
         val total = heightA + heightB
-        val stitched = Bitmap.createBitmap(width, total, Bitmap.Config.ARGB_8888)
-        var rendered: Bitmap? = null
-        try {
-            val canvas = Canvas(stitched)
-            canvas.drawBitmap(bitmapA, 0f, 0f, null)
-            canvas.drawBitmap(bitmapB, 0f, heightA.toFloat(), null)
-            val pairBlocks = keptA.map {
-                it.copy(top = it.top * heightA / total, bottom = it.bottom * heightA / total)
-            } + keptB.map {
-                it.copy(
-                    top = (heightA + it.top * heightB) / total,
-                    bottom = (heightA + it.bottom * heightB) / total,
-                )
-            } + whole.map {
-                it.copy(
-                    left = it.left / width,
-                    top = it.top / total,
-                    right = it.right / width,
-                    bottom = it.bottom / total,
-                    lineHeight = it.lineHeight / total,
-                    lineGap = it.lineGap / total,
-                )
-            }
-            val style = TranslateSettings.renderStyle(context)
-            // The unmodified r65 renderer, on the pair as one page.
-            val drawn = TranslateRenderer.render(
-                stitched,
-                pairBlocks,
-                overlay,
-                TranslateSettings.typeface(context),
-                TranslateSettings.sizeScale(context),
-                TranslateSettings.isBold(context),
-            ).first
-            rendered = drawn
-            val imageA = Bitmap.createBitmap(drawn, 0, 0, width, heightA)
-            val imageB = Bitmap.createBitmap(drawn, 0, heightA, width, heightB)
+        val style = TranslateSettings.renderStyle(context)
+        var replacedCount = 0
+        for (form in forms) {
+            val keptA = form.blocksA.filter { !replaced(it, heightA, 0f) }
+            val keptB = form.blocksB.filter { !replaced(it, heightB, heightA.toFloat()) }
+            replacedCount += form.blocksA.size - keptA.size + form.blocksB.size - keptB.size
+            // The whole bubble is stored on both pages, each in its own
+            // coordinates, so it can reach past the edge (below 0 or past 1):
+            // either page redrawn alone still knows the bubble entire.
+            val newA = (keptA + whole.map { fromPairPixels(it, width, heightA, 0f) })
+                .sortedWith(compareBy({ it.top }, { it.left }))
+            val newB = (keptB + whole.map {
+                fromPairPixels(it, width, heightB, heightA.toFloat())
+            }).sortedWith(compareBy({ it.top }, { it.left }))
+
+            val stitched = Bitmap.createBitmap(width, total, Bitmap.Config.ARGB_8888)
+            var rendered: Bitmap? = null
             try {
-                val uriA = store.write(keyA, newA, imageA, pinned = true, renderStyle = style)
-                val uriB = store.write(keyB, newB, imageB, pinned = true, renderStyle = style)
-                TranslateStore.set(pageA.id, TranslateState.Done(newA, uriA))
-                TranslateStore.set(pageB.id, TranslateState.Done(newB, uriB))
+                val canvas = Canvas(stitched)
+                canvas.drawBitmap(bitmapA, 0f, 0f, null)
+                canvas.drawBitmap(bitmapB, 0f, heightA.toFloat(), null)
+                val pairBlocks = keptA.map {
+                    it.copy(top = it.top * heightA / total, bottom = it.bottom * heightA / total)
+                } + keptB.map {
+                    it.copy(
+                        top = (heightA + it.top * heightB) / total,
+                        bottom = (heightA + it.bottom * heightB) / total,
+                    )
+                } + whole.map {
+                    it.copy(
+                        left = it.left / width,
+                        top = it.top / total,
+                        right = it.right / width,
+                        bottom = it.bottom / total,
+                        lineHeight = it.lineHeight / total,
+                        lineGap = it.lineGap / total,
+                    )
+                }
+                // The unmodified r65 renderer, on the pair as one page.
+                val drawn = TranslateRenderer.render(
+                    stitched,
+                    pairBlocks,
+                    overlay,
+                    TranslateSettings.typeface(context),
+                    TranslateSettings.sizeScale(context),
+                    TranslateSettings.isBold(context),
+                ).first
+                rendered = drawn
+                val imageA = Bitmap.createBitmap(drawn, 0, 0, width, heightA)
+                val imageB = Bitmap.createBitmap(drawn, 0, heightA, width, heightB)
+                try {
+                    // The fast form pins with a chapter run; the AI form
+                    // stays a loose page, so the folder he picked only
+                    // ever holds the finished chapter's one CBZ.
+                    val pinA = if (form.tag == FAST_TAG) {
+                        pinned || store.isPinned(form.keyA)
+                    } else {
+                        store.isPinned(form.keyA)
+                    }
+                    val pinB = if (form.tag == FAST_TAG) {
+                        pinned || store.isPinned(form.keyB)
+                    } else {
+                        store.isPinned(form.keyB)
+                    }
+                    val uriA = store.write(form.keyA, newA, imageA, pinned = pinA, renderStyle = style)
+                    val uriB = store.write(form.keyB, newB, imageB, pinned = pinB, renderStyle = style)
+                    TranslateStore.set(pageA.id, TranslateState.Done(newA, uriA))
+                    TranslateStore.set(pageB.id, TranslateState.Done(newB, uriB))
+                } finally {
+                    if (!imageA.isRecycled) imageA.recycle()
+                    if (!imageB.isRecycled) imageB.recycle()
+                }
             } finally {
-                if (!imageA.isRecycled) imageA.recycle()
-                if (!imageB.isRecycled) imageB.recycle()
+                rendered?.let { if (!it.isRecycled && it !== stitched) it.recycle() }
+                if (!stitched.isRecycled) stitched.recycle()
             }
-        } finally {
-            rendered?.let { if (!it.isRecycled && it !== stitched) it.recycle() }
-            if (!stitched.isRecycled) stitched.recycle()
         }
         TranslateStore.timing(
-            "r69 boundary=$index repaired bubbles=${whole.size} " +
-                "replaced=${blocksA.size - keptA.size}+${blocksB.size - keptB.size}",
+            "r69 boundary=$index repaired bubbles=${whole.size} replaced=$replacedCount",
         )
         return 2
     }
@@ -891,9 +1155,23 @@ object TranslateRunner {
             hydrate(context, page.id)
             return
         }
+        if (force) {
+            // A retranslated page is a new reading: its boundaries are
+            // checked again when it lands.
+            boundaryAttempts.removeIf {
+                it.substringBefore('|').toLongOrNull() == page.id ||
+                    it.substringAfter('|').toLongOrNull() == page.id
+            }
+        }
         val state = TranslateStore.mutable(page.id)
         val current = state.value
-        if (!force && (current is TranslateState.Loading || current is TranslateState.Done || current is TranslateState.Skipped)) return
+        if (!force && current is TranslateState.Loading) return
+        if (!force && (current is TranslateState.Done || current is TranslateState.Skipped)) {
+            // Already stored -- from this session or an earlier one. Its
+            // cut boundaries may never have been checked page by page.
+            scheduleBoundaryRepair(context, loader, page)
+            return
+        }
         if (jobs[page.id]?.isActive == true) return
         state.value = TranslateState.Loading
         TranslateStore.record("request page=${page.id} engine=${TranslateSettings.engine(context)}")
@@ -901,6 +1179,12 @@ object TranslateRunner {
             try {
                 withTimeout(PAGE_TIMEOUT_MS) {
                     runPage(context, loader, page, force, state, pinned = false)
+                }
+                // The page landed; if a bubble was cut at either edge and
+                // the neighbour is already translated, make it whole now,
+                // the way a whole-chapter run always has.
+                if (state.value is TranslateState.Done || state.value is TranslateState.Skipped) {
+                    scheduleBoundaryRepair(context, loader, page)
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 state.value = TranslateState.Idle
@@ -922,10 +1206,21 @@ object TranslateRunner {
         preloaded: Bitmap? = null,
         queued: Boolean = false,
         chapterSession: TranslateSession? = null,
+        chapterAi: AiConfig? = null,
+        previousPageId: Long = 0L,
+        reuseIsAi: Boolean = false,
     ) {
         val store = cache(context)
         val overlay = TranslateSettings.isOverlayBackground(context)
-        val config = if (fastOnly || reuseBlocks != null) null else aiConfig(context)
+        // x2: a chapter download with an AI engine selected runs the AI
+        // on every page, even over reused fast blocks; blocks already
+        // translated by that AI are only mirrored into the packed form.
+        val config = when {
+            reuseIsAi -> null
+            chapterAi != null -> chapterAi
+            fastOnly || reuseBlocks != null -> null
+            else -> aiConfig(context)
+        }
         // A chapter run brings its own session (one memory, one review).
         // A reader page makes a small one for this title: the free check
         // runs only when no AI page is coming to replace the fast one.
@@ -937,7 +1232,14 @@ object TranslateRunner {
             fixedPrevious = previousFastSources(context, page, overlay),
             immediateReview = config == null,
         )
-        val mode = if (fastOnly) TranslateEngine.FAST else TranslateSettings.engine(context)
+        // A chapter AI page is drawn fast first, then replaced by the AI
+        // page, whichever AI mode is selected: if the AI call fails, the
+        // chapter still packs a translated page instead of a blank one.
+        val mode = when {
+            chapterAi != null -> TranslateEngine.HYBRID
+            fastOnly -> TranslateEngine.FAST
+            else -> TranslateSettings.engine(context)
+        }
         var bitmap: Bitmap? = null
         val startedAt = System.currentTimeMillis()
         val gate = if (queued) queuePages else readerPages
@@ -954,7 +1256,7 @@ object TranslateRunner {
                 // packs: hydrating here could hand it an AI page instead
                 // and the chapter would count a page it never stored. Its
                 // current fast pages were already checked by the caller.
-                if (!force && !fastOnly) {
+                if (!force && !fastOnly && chapterAi == null) {
                     val hit = hydrate(context, page.id) as? TranslateState.Done
                     if (hit != null) {
                         state.value = hit
@@ -1006,7 +1308,18 @@ object TranslateRunner {
                     if (fastBlocks.isEmpty()) throw IllegalStateException("no text found on this page")
                     fastByOriginal = fastBlocks.associate { it.original to it.translated }
                     val renderStarted = System.currentTimeMillis()
-                    publish(context, page_, page.id, fastBlocks, overlay, store.key(page.id, overlay, FAST_TAG), state, "fast", pinned)
+                    publish(
+                        context, page_, page.id, fastBlocks, overlay,
+                        store.key(page.id, overlay, FAST_TAG), state, "fast", pinned,
+                        // Reused AI blocks redraw their own form too, so a
+                        // stale drawing never sends the page back to the AI.
+                        mirrorKey = if (reuseIsAi && chapterAi != null) {
+                            store.key(page.id, overlay, aiTag(chapterAi))
+                        } else {
+                            null
+                        },
+                        mirrorPinned = false,
+                    )
                     renderMs += System.currentTimeMillis() - renderStarted
                 }
 
@@ -1015,27 +1328,55 @@ object TranslateRunner {
                         // nothing was drawn yet: the AI answer is the only page
                     }
                     if (System.currentTimeMillis() < aiPausedUntil) {
-                        TranslateStore.record("ai skipped page=${page.id} rate limited")
-                        if (mode == TranslateEngine.AI) throw IllegalStateException("ai rate limited")
-                        return@withPermit
+                        if (chapterAi == null) {
+                            TranslateStore.record("ai skipped page=${page.id} rate limited")
+                            if (mode == TranslateEngine.AI) {
+                                throw IllegalStateException("ai rate limited")
+                            }
+                            return@withPermit
+                        }
+                        // A chapter download waits the pause out instead of
+                        // silently packing fast pages under an AI choice.
+                        val waitMs = aiPausedUntil - System.currentTimeMillis()
+                        TranslateStore.record(
+                            "ai chapter page=${page.id} waiting ${waitMs}ms rate limit",
+                        )
+                        delay(waitMs + 500L)
                     }
                     val translated = try {
                         val translateStarted = System.currentTimeMillis()
-                        ai.translate(
-                            config,
-                            blocks.map { it.original },
-                            previousContext(context, page, config, overlay),
-                            ReaderPageListHolder.mangaTitle,
-                            glossary = session.glossaryFor(blocks.map { it.original }),
-                        ).also {
+                        val previous = if (previousPageId != 0L) {
+                            storedContext(context, previousPageId, config, overlay)
+                        } else {
+                            previousContext(context, page, config, overlay)
+                        }
+                        val call: suspend () -> List<String> = {
+                            ai.translate(
+                                config,
+                                blocks.map { it.original },
+                                previous,
+                                ReaderPageListHolder.mangaTitle,
+                                glossary = session.glossaryFor(blocks.map { it.original }),
+                            )
+                        }
+                        // Chapter AI calls run one at a time, however many
+                        // page workers OCR in parallel: the endpoint's rate
+                        // limit is the chapter's speed limit, honestly.
+                        val answer = if (chapterAi != null) aiGate.withLock { call() } else call()
+                        answer.also {
                             translateMs += System.currentTimeMillis() - translateStarted
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Throwable) {
                         TranslateStore.record("ai failed page=${page.id}: ${e.message}")
                         if (e.message?.contains("429") == true) {
                             aiPausedUntil = System.currentTimeMillis() + AI_PAUSE_MS
                         }
-                        if (mode == TranslateEngine.AI) throw e
+                        // Chapter AI failure is a failed page, retried once
+                        // by the caller over the fast page already stored;
+                        // it is never quietly counted as an AI page.
+                        if (mode == TranslateEngine.AI || chapterAi != null) throw e
                         return@withPermit
                     }
                     val aiBlocks = blocks.mapIndexedNotNull { index, block ->
@@ -1051,7 +1392,12 @@ object TranslateRunner {
                         )
                         if (merged.isBlank()) null else block.copy(translated = merged)
                     }
-                    if (aiBlocks.isEmpty()) return@withPermit
+                    if (aiBlocks.isEmpty()) {
+                        if (chapterAi != null) {
+                            throw IllegalStateException("ai returned no text")
+                        }
+                        return@withPermit
+                    }
                     val aiRenderStarted = System.currentTimeMillis()
                     publish(
                         context,
@@ -1062,7 +1408,18 @@ object TranslateRunner {
                         store.key(page.id, overlay, aiTag(config)),
                         state,
                         "ai ${config.model}",
-                        pinned,
+                        // The AI form stays loose; in a chapter download
+                        // the same AI page is mirrored under the fast key,
+                        // which is the form packing, offline lookup and
+                        // chapter status already speak -- so the CBZ that
+                        // packs is the AI chapter, with no second archive.
+                        pinned = if (chapterAi != null) false else pinned,
+                        mirrorKey = if (chapterAi != null) {
+                            store.key(page.id, overlay, FAST_TAG)
+                        } else {
+                            null
+                        },
+                        mirrorPinned = pinned,
                     )
                     renderMs += System.currentTimeMillis() - aiRenderStarted
                     TranslateStore.record("ai page=${page.id} model=${config.model} bubbles=${aiBlocks.size}")
@@ -1094,6 +1451,8 @@ object TranslateRunner {
         state: MutableStateFlow<TranslateState>,
         tag: String,
         pinned: Boolean,
+        mirrorKey: String? = null,
+        mirrorPinned: Boolean = false,
     ) {
         val store = cache(context)
         val style = TranslateSettings.renderStyle(context)
@@ -1111,10 +1470,13 @@ object TranslateRunner {
                 "rect=${report.lastLeft},${report.lastTop},${report.lastRight},${report.lastBottom}",
         )
         val uri = store.write(key, blocks, rendered, pinned, style)
+        if (mirrorKey != null && mirrorKey != key) {
+            store.write(mirrorKey, blocks, rendered, mirrorPinned, style)
+        }
         if (rendered !== source) rendered.recycle()
         state.value = TranslateState.Done(blocks, uri)
         TranslateStore.record("done page=$pageId blocks=${blocks.size} $tag")
-        if (!pinned) {
+        if (!pinned && mirrorKey == null) {
             // A chapter read translated end to end is worth keeping, and it should show as
             // translated on its row just like a chapter translated in one go.
             promoteFinishedChapter(context, pageId)
@@ -1170,6 +1532,8 @@ object TranslateRunner {
         pinned: Boolean,
         preloaded: Bitmap? = null,
         chapterSession: TranslateSession? = null,
+        chapterAi: AiConfig? = null,
+        previousPageId: Long = 0L,
     ): PageOutcome {
         val store = cache(context)
         val overlay = TranslateSettings.isOverlayBackground(context)
@@ -1179,7 +1543,26 @@ object TranslateRunner {
             return PageOutcome.DONE
         }
         val cachedKey = store.key(page.id, overlay, FAST_TAG)
-        if (store.hasCurrentPage(cachedKey)) {
+        val aiKey = chapterAi?.let { store.key(page.id, overlay, aiTag(it)) }
+        // A page already inside a finished chapter's CBZ is Ahmed's
+        // chapter as packed; an AI re-download does not rewrite the
+        // archive under him. Deleting the translation first is how a
+        // packed chapter is downloaded again in another engine.
+        val archived = store.isArchivedComplete(cachedKey)
+        val fastCurrent = store.hasCurrentPage(cachedKey)
+        val aiCurrent = aiKey == null || store.hasCurrentPage(aiKey)
+        // Both forms stored is not enough: a chapter read hybrid page by
+        // page holds a fast form and an AI form with different words, and
+        // packing speaks the fast form. The AI page must be mirrored into
+        // it, or the CBZ would quietly be the fast chapter.
+        val aiMirrored = aiKey == null || archived || run {
+            val fastBlocks = store.read(cachedKey)?.first
+            val aiBlocks = store.read(aiKey)?.first
+            fastBlocks != null && aiBlocks != null &&
+                fastBlocks.map { it.original to it.translated } ==
+                aiBlocks.map { it.original to it.translated }
+        }
+        if (fastCurrent && aiCurrent && aiMirrored) {
             if (pinned) store.promote(cachedKey)
             hydrate(context, page.id)
             preloaded?.let { if (!it.isRecycled) it.recycle() }
@@ -1188,17 +1571,34 @@ object TranslateRunner {
         // A page translated by an older renderer keeps its translation: only the drawing is redone.
         // Blocks from an older translation layer are not reused: the page
         // retranslates with the current one instead of only being redrawn.
-        val reuse = store.read(cachedKey)?.first
-            ?.takeIf { store.isTranslationCurrent(cachedKey) }
+        // With chapter AI, current AI blocks are reused as the AI page
+        // (only their packed mirror is missing), and current fast blocks
+        // are reused as the AI call's input, so neither OCR nor the free
+        // translation runs again for a page that already has them.
+        fun reuseBlocks(): Pair<List<TranslateBlock>?, Boolean> {
+            if (aiKey != null) {
+                store.read(aiKey)?.first
+                    ?.takeIf { store.isTranslationCurrent(aiKey) }
+                    ?.let { return it to true }
+            }
+            val fast = store.read(cachedKey)?.first
+                ?.takeIf { store.isTranslationCurrent(cachedKey) }
+            return fast to false
+        }
         repeat(2) { attempt ->
+            val (reuse, reuseIsAi) = reuseBlocks()
             val state = TranslateStore.mutable(page.id)
             val remembered = state.value
             if (remembered is TranslateState.Done) {
                 // Only a Done whose file is still there AND whose stored
-                // fast page is current is done. A remembered Done from
-                // before a deletion, or an AI page with no fast page to
-                // pack, is work, not a result.
-                if (remembered.imageUri.isReadable() && store.hasCurrentPage(cachedKey)) {
+                // page is current in the form this run packs is done. A
+                // remembered Done from before a deletion, or a fast page
+                // in an AI chapter run, is work, not a result.
+                val storedCurrent = store.hasCurrentPage(cachedKey) &&
+                    (aiKey == null || store.hasCurrentPage(aiKey) ||
+                        store.isArchivedComplete(cachedKey)) &&
+                    aiMirrored
+                if (remembered.imageUri.isReadable() && storedCurrent) {
                     preloaded?.let { if (!it.isRecycled) it.recycle() }
                     return PageOutcome.DONE
                 }
@@ -1214,7 +1614,10 @@ object TranslateRunner {
             state.value = TranslateState.Loading
             var error: Throwable? = null
             try {
-                withTimeout(PAGE_TIMEOUT_MS) {
+                // An AI chapter page may wait out a rate-limit pause and
+                // still make its call; the fast page's budget would kill
+                // it mid-wait and count an honest wait as a failure.
+                withTimeout(if (chapterAi != null) AI_PAGE_TIMEOUT_MS else PAGE_TIMEOUT_MS) {
                     runPage(
                         context,
                         loader,
@@ -1222,11 +1625,14 @@ object TranslateRunner {
                         reuse != null,
                         state,
                         pinned,
-                        fastOnly = true,
+                        fastOnly = chapterAi == null,
                         reuseBlocks = reuse,
                         preloaded = if (attempt == 0) preloaded else null,
                         queued = true,
                         chapterSession = chapterSession,
+                        chapterAi = chapterAi,
+                        previousPageId = previousPageId,
+                        reuseIsAi = reuseIsAi,
                     )
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -1236,7 +1642,15 @@ object TranslateRunner {
             } catch (e: Throwable) {
                 error = e
             }
-            if (state.value is TranslateState.Done) return PageOutcome.DONE
+            if (state.value is TranslateState.Done) {
+                // In an AI chapter run a Done is only done when the AI
+                // form landed; a fast page under a failed AI call is the
+                // retry's input, not the result.
+                if (aiKey == null || store.hasCurrentPage(aiKey)) {
+                    return PageOutcome.DONE
+                }
+                TranslateStore.record("ai page=${page.id} not stored, retrying")
+            }
             if (state.value is TranslateState.Skipped) return PageOutcome.SKIPPED
             error?.let {
                 TranslateStore.record(
@@ -1244,7 +1658,9 @@ object TranslateRunner {
                 )
             }
         }
-        // Given up: the reader draws the original page for it.
+        // Given up: the reader draws the original page for it. A fast page
+        // stored along the way stays stored and still packs, so an AI
+        // chapter that hit its limit is a partial chapter, not a blank.
         TranslateStore.mutable(page.id).value = TranslateState.Idle
         TranslateStore.record("page given up page=${page.id}")
         return PageOutcome.FAILED
@@ -1272,8 +1688,11 @@ object TranslateRunner {
     }
 
     /**
-     * Translates every page of a chapter with the fast engine and pins the result, so a downloaded
-     * chapter reads translated offline. Suspend: chapters queue one after another.
+     * Translates every page of a chapter and pins the result, so a downloaded
+     * chapter reads translated offline. The selected engine is the chapter's
+     * engine: fast stays fast, and an AI engine (AI or hybrid, with a key)
+     * translates every page through the AI and packs that AI chapter.
+     * Suspend: chapters queue one after another.
      */
     suspend fun translateChapterPages(
         context: Context,
@@ -1295,10 +1714,35 @@ object TranslateRunner {
         this.loader = loader
         val chapterStore = cache(context)
         val overlayFlag = TranslateSettings.isOverlayBackground(context)
+        // x2: the engine Ahmed selected is the download engine. AI or
+        // hybrid with a key downloads through the AI; fast is unchanged.
+        // An AI engine with no key cannot run, so the chapter falls back
+        // to fast and says so in the log instead of pretending.
+        val chapterAi = aiConfig(context)
+        if (TranslateSettings.engine(context) != TranslateEngine.FAST && chapterAi == null) {
+            TranslateStore.record(
+                "chapter=$chapterId ai engine selected but no key, fast download",
+            )
+        }
         val missing = pages.filter { page ->
             val key = chapterStore.key(page.id, overlayFlag, FAST_TAG)
             if (chapterStore.hasNoText(page.id)) return@filter false
-            !chapterStore.hasCurrentPage(key)
+            if (!chapterStore.hasCurrentPage(key)) return@filter true
+            // Packed already: the archive is his finished chapter and an
+            // AI re-download never rewrites it (delete first to redo it).
+            if (chapterAi == null || chapterStore.isArchivedComplete(key)) {
+                return@filter false
+            }
+            // Fast page stored loose: the AI still owes this page when
+            // its AI form is missing, or when the packed form does not
+            // yet carry the AI words (read hybrid, then downloaded).
+            val aiKey = chapterStore.key(page.id, overlayFlag, aiTag(chapterAi))
+            if (!chapterStore.hasCurrentPage(aiKey)) return@filter true
+            val fastBlocks = chapterStore.read(key)?.first
+            val aiBlocks = chapterStore.read(aiKey)?.first
+            fastBlocks == null || aiBlocks == null ||
+                fastBlocks.map { it.original to it.translated } !=
+                aiBlocks.map { it.original to it.translated }
         }
         if (missing.isEmpty()) {
             // Nothing left to do: keep what is there and say so, instead of a tap that does nothing.
@@ -1330,7 +1774,10 @@ object TranslateRunner {
         cache(context).writeOrder(chapterId, pages.map { it.id })
         // A queue already owns the service; a single chapter has to start it itself.
         if (!isQueueActive()) TranslateService.start(context)
-        TranslateStore.record("chapter start chapter=$chapterId pages=${pages.size}")
+        TranslateStore.record(
+            "chapter start chapter=$chapterId pages=${pages.size} " +
+                "engine=${chapterAi?.let { "ai ${it.model}" } ?: "fast"} missing=${missing.size}",
+        )
         val chapterSession = TranslateSession(
             context,
             mangaId = mangaId,
@@ -1382,6 +1829,9 @@ object TranslateRunner {
             context, done, pages.size, chapterIndex, chapterCount, queueBase, queueTotal,
         )
         val updates = Mutex()
+        val previousIds = pages.mapIndexed { index, page ->
+            page.id to (pages.getOrNull(index - 1)?.id ?: 0L)
+        }.toMap()
         try {
             coroutineScope {
                 // One page is fetched while the workers translate the ones before it, so the
@@ -1401,7 +1851,13 @@ object TranslateRunner {
                         for ((page, image) in images) {
                             val preloaded = runCatching { image.await() }.getOrNull()
                             val outcome = runCatching {
-                                translateOnePage(context, loader, page, pinned = true, preloaded = preloaded, chapterSession = chapterSession)
+                                translateOnePage(
+                                    context, loader, page, pinned = true,
+                                    preloaded = preloaded,
+                                    chapterSession = chapterSession,
+                                    chapterAi = chapterAi,
+                                    previousPageId = previousIds[page.id] ?: 0L,
+                                )
                             }.getOrDefault(PageOutcome.FAILED)
                             updates.withLock {
                                 when (outcome) {
@@ -1441,13 +1897,13 @@ object TranslateRunner {
                     }
                 }
             }
-            applyChapterReview(context, loader, pages, chapterSession, overlayFlag)
+            applyChapterReview(context, loader, pages, chapterSession, overlayFlag, chapterAi)
             // Bubbles the slice cut in two, made whole before packing.
             // Fail-safe inside: a boundary that cannot be repaired keeps
             // its pages, and nothing here may fail the chapter.
             repairCutBoundaries(
                 context, loader, pages, chapterSession, overlayFlag,
-                missing.map { it.id }.toSet(),
+                missing.map { it.id }.toSet(), chapterAi,
             )
         } catch (e: CancellationException) {
             throw e
@@ -1696,6 +2152,9 @@ object TranslateRunner {
 
     /** A page that has not finished by then is a page that will not finish: give up and move on. */
     private const val PAGE_TIMEOUT_MS = 90_000L
+
+    /** Chapter AI page budget: one rate-limit pause plus the call itself. */
+    private const val AI_PAGE_TIMEOUT_MS = 240_000L
 
     /** How long the ring stays on the row at least, so a fast run still reads as a run. */
     private const val MIN_VISIBLE_MS = 500L
