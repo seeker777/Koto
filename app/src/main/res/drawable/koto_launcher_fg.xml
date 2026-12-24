@@ -1,5 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Negative inset enlarges the blue glyph ~1.19x, still inside the adaptive safe zone. -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@drawable/koto_icon_fg"
-    android:inset="-8%" />
+<!-- x3: negative inset enlarges the blue glyph a bit more than x1
+     (-8% there, -10% here; more would clip the ears under a circular
+     launcher mask). The glyph's centre oval is a transparent cutout,
+     so a white oval sits under it: on the pale-blue launcher
+     background the centre stays white instead of taking the
+     background colour. The oval is placed for the 108dp adaptive
+     canvas at this inset, a hair wider than the cutout so no
+     background line shows at its edge. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:left="42.5dp"
+        android:top="52.4dp"
+        android:width="23.6dp"
+        android:height="32.4dp"
+        android:gravity="top|left">
+        <shape android:shape="oval">
+            <solid android:color="#FFFFFF" />
+        </shape>
+    </item>
+    <item>
+        <inset
+            android:drawable="@drawable/koto_icon_fg"
+            android:inset="-10%" />
+    </item>
+</layer-list>

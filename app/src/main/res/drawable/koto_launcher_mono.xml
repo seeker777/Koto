@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- x3: same enlargement as the colour foreground. The monochrome
+     glyph keeps its transparent centre: the system tints it over the
+     themed background, where a white oval would not belong. -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:drawable="@drawable/koto_ic_mono"
-    android:inset="-8%" />
+    android:inset="-10%" />
