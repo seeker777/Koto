@@ -179,6 +179,93 @@ object TranslateRenderer {
     }
 
     /**
+     * The paint a bubble's text is measured and drawn with. One place, so a size
+     * probed here is the size drawn there.
+     */
+    private fun paintFor(fillColor: Int, typeface: Typeface, bold: Boolean): TextPaint =
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            // White Arabic on a dark bubble, black on a light one.
+            color = textColorFor(fillColor)
+            // A font that carries Arabic: the platform sans-serif family, shaped by the platform.
+            this.typeface = typeface
+            isSubpixelText = true
+            // r80: synthetic bold, on or off. The platform thickens whatever face is in
+            // use, so a font without a bold face (his, and all the bundled ones) still
+            // draws bold, and measurement and drawing share this paint. Off, this is
+            // r71's paint exactly.
+            isFakeBoldText = bold
+        }
+
+    /**
+     * The size [text] would be drawn at inside [box] on a page of [pageWidth]x[pageHeight],
+     * or null when it cannot be laid out there at or above [floor]. This is [layoutBlock]
+     * without the drawing, so a page can be asked whether it can hold a bubble before
+     * anything is painted on it.
+     */
+    fun fitSize(
+        text: String,
+        box: RectF,
+        typeface: Typeface,
+        scale: Float,
+        bold: Boolean,
+        fillColor: Int,
+        pageWidth: Int,
+        pageHeight: Int,
+        floor: Float = MIN_TEXT_SIZE,
+    ): Float? {
+        if (text.isBlank() || box.width() < 8f || box.height() < 8f) return null
+        val paint = paintFor(fillColor, typeface, bold)
+        val limits = growthLimits(box, emptyList(), pageWidth, pageHeight)
+        val comfortable = MIN_TEXT_SIZE * 1.45f * min(scale, 1f)
+        var best: Placed? = null
+        var largest = box
+        for ((growW, growH) in GROWTH_STAGES) {
+            val rect = grown(box, limits, growW, growH)
+            largest = rect
+            val fit = fitIn(text, rect, max(4f, min(rect.width(), rect.height()) * 0.06f),
+                paint, scale, fillColor, floor) ?: continue
+            val current = best
+            if (current == null || fit.size > current.size * 1.08f) best = fit
+            if ((best?.size ?: 0f) >= comfortable) return best?.size
+        }
+        val fallback = best ?: fitIn(
+            text, largest, max(4f, min(largest.width(), largest.height()) * 0.06f),
+            paint, scale, fillColor, floor,
+        )
+        return fallback?.size
+    }
+
+    /** The container colour under [rect]: what a fragment of a bubble is covered with. */
+    fun containerColor(source: Bitmap, rect: RectF): Int = sampleBubbleColor(source, rect)
+
+    /**
+     * [source] with [rect] painted over in the container's own colour, feathered like a
+     * patch, so a fragment of a bubble that was drawn whole on the other page leaves no
+     * lettering behind and no hard edge on the page.
+     */
+    fun coverFragment(source: Bitmap, rect: RectF, pad: Float): Bitmap {
+        val output = source.copy(Bitmap.Config.ARGB_8888, true) ?: source
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = sampleBubbleColor(source, rect)
+            alpha = 255
+        }
+        val reach = max(4f, pad * 1.5f)
+        val left = max(0f, rect.left - reach)
+        val top = max(0f, rect.top - reach)
+        val right = min(output.width.toFloat(), rect.right + reach)
+        val bottom = min(output.height.toFloat(), rect.bottom + reach)
+        paint.maskFilter = BlurMaskFilter(max(4f, pad * 0.9f), BlurMaskFilter.Blur.NORMAL)
+        canvas.drawRect(left, top, right, bottom, paint)
+        paint.maskFilter = null
+        val inset = reach * 0.35f
+        canvas.drawRect(
+            left + inset, top + inset, right - inset, bottom - inset, paint,
+        )
+        return output
+    }
+
+    /**
      * Boxes that overlap or touch become one box with their texts joined, so two patches can never
      * be drawn over the same line. Chains are merged until nothing overlaps.
      */
@@ -254,18 +341,7 @@ object TranslateRenderer {
         pageHeight: Int,
     ): Placed? {
         if (text.isBlank() || box.width() < 8f || box.height() < 8f) return null
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            // White Arabic on a dark bubble, black on a light one.
-            color = textColorFor(fillColor)
-            // A font that carries Arabic: the platform sans-serif family, shaped by the platform.
-            this.typeface = typeface
-            isSubpixelText = true
-            // r80: synthetic bold, on or off. The platform thickens whatever face is in
-            // use, so a font without a bold face (his, and all the bundled ones) still
-            // draws bold, and measurement and drawing share this paint. Off, this is
-            // r71's paint exactly.
-            isFakeBoldText = bold
-        }
+        val paint = paintFor(fillColor, typeface, bold)
         val limits = growthLimits(box, neighbours, pageWidth, pageHeight)
         // Comfortable is comfortably above the minimum; a user who asked for
         // small text is not grown past their own setting to reach it.

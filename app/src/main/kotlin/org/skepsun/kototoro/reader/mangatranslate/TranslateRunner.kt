@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.RectF
 import android.net.Uri
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +56,23 @@ object TranslateRunner {
 
     @Volatile
     private var cache: TranslateCache? = null
+
+    /**
+     * Which writer owns a page. A boundary repair and a page run can be in flight
+     * for the same page at once, and the repair is worthless if the older run lands
+     * on top of it. Every writer takes a stamp before it starts and only writes when
+     * no newer stamp has been taken for that page since, so nothing ever waits.
+     */
+    private val pageStampSeq = java.util.concurrent.atomic.AtomicLong()
+    private val pageStamps = ConcurrentHashMap<Long, Long>()
+
+    /** Boundaries already checked this session, "upperId|lowerId". */
+    private val boundaryChecked = ConcurrentHashMap.newKeySet<String>()
+
+    private fun newPageStamp(): Long = pageStampSeq.incrementAndGet()
+
+    private fun newerWriter(pageId: Long, stamp: Long): Boolean =
+        (pageStamps[pageId] ?: 0L) > stamp
 
     @Volatile
     var autoPaused: Boolean = false
@@ -262,6 +281,7 @@ object TranslateRunner {
                     TranslateStore.mutable(pageId),
                     "r62 review",
                     pinned = true,
+                    stamp = newPageStamp(),
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -362,6 +382,7 @@ object TranslateRunner {
         session: TranslateSession,
         overlay: Boolean,
         index: Int,
+        config: AiConfig? = null,
     ): Int {
         // One strip cut in slices: same width, or the pages are not one strip.
         if (bitmapA.width != bitmapB.width) return 0
@@ -371,8 +392,12 @@ object TranslateRunner {
         if (width < 200 || heightA < 200 || heightB < 200) return 0
         if (width.toLong() * (heightA + heightB) > 12_000_000L) return 0
         val store = cache(context)
-        val keyA = store.key(pageA.id, overlay, FAST_TAG)
-        val keyB = store.key(pageB.id, overlay, FAST_TAG)
+        // The form this page is read in: the AI page when the AI is on, the free
+        // page otherwise. Repairing the other form would be invisible, because
+        // hydrate shows this one and this one only.
+        val tag = config?.let { aiTag(it) } ?: FAST_TAG
+        val keyA = store.key(pageA.id, overlay, tag)
+        val keyB = store.key(pageB.id, overlay, tag)
         // An archived page is Ahmed's finished chapter, never redrawn here.
         if (store.isArchivedKey(keyA) || store.isArchivedKey(keyB)) return 0
         // A page with neither blocks nor a no-text mark failed its own run:
@@ -386,6 +411,9 @@ object TranslateRunner {
         ) {
             return 0
         }
+        // This repair's ownership of both pages, taken before the read across the
+        // cut: a page run that starts after this point wins and is not overwritten.
+        val stamp = newPageStamp()
 
         // One crop across the cut, small enough that the page engine reads
         // it as a single tile: its tiles are planned at 1080 wide and at
@@ -444,13 +472,8 @@ object TranslateRunner {
         // Only the new bubbles are translated, through the page's own free
         // path. No page id: this is not a page, and the chapter session
         // must not lose a real page's context or doubts to it.
-        val whole = engine.translateBlocks(
-            crossing,
-            TranslateSettings.sourceLanguage(context),
-            TranslateSettings.TARGET_LANGUAGE,
-            session,
-            0L,
-        ).filter { it.translated.isNotBlank() }
+        val whole = translateCrossing(context, config, crossing, session)
+            .filter { it.translated.isNotBlank() }
         if (whole.isEmpty()) {
             TranslateStore.timing("r69 boundary=$index crossing untranslated, kept")
             return 1
@@ -461,6 +484,32 @@ object TranslateRunner {
         }
         val keptA = blocksA.filter { !replaced(it, heightA, 0f) }
         val keptB = blocksB.filter { !replaced(it, heightB, heightA.toFloat()) }
+
+        // r81: one page hosts the whole bubble and the other keeps none of it, so
+        // nothing is ever drawn across the seam. When no page can hold it whole,
+        // today's stitched split below still runs: the line is never dropped.
+        if (whole.size != 1) {
+            TranslateStore.timing("r81 boundary=$index ${whole.size} bubbles cross, split kept")
+        } else {
+            val host = chooseHost(context, whole.first(), width, heightA, heightB, bitmapA, bitmapB)
+            if (host != null) {
+                if (newerWriter(pageA.id, stamp) || newerWriter(pageB.id, stamp)) {
+                    TranslateStore.timing("r81 boundary=$index whole skipped, a newer run owns it")
+                    return 1
+                }
+                drawWholeOnOnePage(
+                    context, pageA, pageB, bitmapA, bitmapB, width, heightA, heightB,
+                    keptA, keptB, whole.first(), host, keyA, keyB, overlay, index,
+                )
+                pageStamps[pageA.id] = stamp
+                pageStamps[pageB.id] = stamp
+                return 2
+            }
+        }
+        if (newerWriter(pageA.id, stamp) || newerWriter(pageB.id, stamp)) {
+            TranslateStore.timing("r81 boundary=$index split skipped, a newer run owns it")
+            return 1
+        }
         // The whole bubble is stored on both pages, each in its own
         // coordinates, so it can reach past the edge (below 0 or past 1):
         // either page redrawn alone still knows the bubble entire.
@@ -510,6 +559,8 @@ object TranslateRunner {
             try {
                 val uriA = store.write(keyA, newA, imageA, pinned = true, renderStyle = style)
                 val uriB = store.write(keyB, newB, imageB, pinned = true, renderStyle = style)
+                pageStamps[pageA.id] = stamp
+                pageStamps[pageB.id] = stamp
                 TranslateStore.set(pageA.id, TranslateState.Done(newA, uriA))
                 TranslateStore.set(pageB.id, TranslateState.Done(newB, uriB))
             } finally {
@@ -525,6 +576,248 @@ object TranslateRunner {
                 "replaced=${blocksA.size - keptA.size}+${blocksB.size - keptB.size}",
         )
         return 2
+    }
+
+    /**
+     * The crossing bubble, translated once by the engine the page is read in: the
+     * AI when the AI page is the one shown, the free path otherwise. A failed AI
+     * call returns nothing, which keeps today's split rather than writing free
+     * text into a page that is meant to be the AI one.
+     */
+    private suspend fun translateCrossing(
+        context: Context,
+        config: AiConfig?,
+        crossing: List<TranslateBlock>,
+        session: TranslateSession,
+    ): List<TranslateBlock> {
+        if (config == null) {
+            return engine.translateBlocks(
+                crossing,
+                TranslateSettings.sourceLanguage(context),
+                TranslateSettings.TARGET_LANGUAGE,
+                session,
+                0L,
+            )
+        }
+        return try {
+            val answers = ai.translate(
+                config,
+                crossing.map { it.original },
+                title = ReaderPageListHolder.mangaTitle,
+            )
+            crossing.mapIndexed { index, block ->
+                block.copy(
+                    translated = TranslateTextCleanup.guardOutput(
+                        block.original,
+                        answers.getOrNull(index).orEmpty(),
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (e.message?.contains("429") == true) {
+                aiPausedUntil = System.currentTimeMillis() + AI_PAUSE_MS
+            }
+            TranslateStore.timing(
+                "r81 crossing ai failed, split kept: " +
+                    (e.message ?: e::class.java.simpleName),
+            )
+            emptyList()
+        }
+    }
+
+    /** The page that can host a whole crossing bubble, and what it will cost there. */
+    private class HostChoice(val host: Int, val size: Float, val free: Float)
+
+    /**
+     * Which page takes the whole bubble. The block is moved inside a page the way
+     * a normal page's block sits inside its page, then that page is asked whether
+     * the text lays out there at the slider size or down to the renderer's own
+     * floor, and whether covering the box would destroy artwork. Null keeps today's
+     * split, which is never worse than what he has now.
+     */
+    private fun chooseHost(
+        context: Context,
+        bubble: TranslateBlock,
+        width: Int,
+        heightA: Int,
+        heightB: Int,
+        bitmapA: Bitmap,
+        bitmapB: Bitmap,
+    ): HostChoice? {
+        val typeface = TranslateSettings.typeface(context)
+        val scale = TranslateSettings.sizeScale(context)
+        val bold = TranslateSettings.isBold(context)
+        var best: HostChoice? = null
+        for (side in 0..1) {
+            val height = if (side == 0) heightA else heightB
+            val offset = if (side == 0) 0f else heightA.toFloat()
+            val bitmap = if (side == 0) bitmapA else bitmapB
+            val moved = fittedBlock(bubble, width, height, offset)
+            val rect = RectF(
+                moved.left * width,
+                moved.top * height,
+                moved.right * width,
+                moved.bottom * height,
+            )
+            if (rect.width() < 12f || rect.height() < 12f) continue
+            val fill = TranslateRenderer.containerColor(bitmap, rect)
+            val free = freeShare(bitmap, rect, fill)
+            val size = TranslateRenderer.fitSize(
+                bubble.translated, rect, typeface, scale, bold, fill, width, height,
+            )
+            TranslateStore.timing(
+                "r81 host page=$side free=${(free * 100).roundToInt()}% " +
+                    "size=${size?.roundToInt()} " +
+                    "rect=${rect.left.roundToInt()},${rect.top.roundToInt()}," +
+                    "${rect.right.roundToInt()},${rect.bottom.roundToInt()}",
+            )
+            if (size == null || free < HOST_FREE_SHARE) continue
+            val current = best
+            val better = current == null ||
+                free > current.free + 0.05f ||
+                (kotlin.math.abs(free - current.free) <= 0.05f && size > current.size)
+            if (better) best = HostChoice(side, size, free)
+        }
+        return best
+    }
+
+    /** [block] moved into [height]'s page so its box sits wholly inside that page. */
+    private fun fittedBlock(
+        block: TranslateBlock,
+        width: Int,
+        height: Int,
+        offset: Float,
+    ): TranslateBlock {
+        val moved = fromPairPixels(block, width, height, offset)
+        val shift = when {
+            moved.top < 0f -> -moved.top
+            moved.bottom > 1f -> 1f - moved.bottom
+            else -> 0f
+        }
+        return if (shift == 0f) {
+            moved
+        } else {
+            moved.copy(top = moved.top + shift, bottom = moved.bottom + shift)
+        }
+    }
+
+    /**
+     * Share of [rect] that is the container's own colour or lettering on it. A page
+     * whose box is mostly artwork is not a host: covering it would paint the drawing
+     * out, which is worse than a bubble split at the seam.
+     */
+    private fun freeShare(bitmap: Bitmap, rect: RectF, container: Int): Float {
+        val left = rect.left.toInt().coerceIn(0, bitmap.width - 1)
+        val top = rect.top.toInt().coerceIn(0, bitmap.height - 1)
+        val right = rect.right.toInt().coerceIn(left + 1, bitmap.width)
+        val bottom = rect.bottom.toInt().coerceIn(top + 1, bitmap.height)
+        val red = Color.red(container)
+        val green = Color.green(container)
+        val blue = Color.blue(container)
+        val light = (red + green + blue) / 3 > 128
+        val step = maxOf(2, (right - left) / 80)
+        var free = 0
+        var total = 0
+        var y = top
+        while (y < bottom) {
+            var x = left
+            while (x < right) {
+                val pixel = bitmap.getPixel(x, y)
+                val near = kotlin.math.abs(Color.red(pixel) - red) <= 40 &&
+                    kotlin.math.abs(Color.green(pixel) - green) <= 40 &&
+                    kotlin.math.abs(Color.blue(pixel) - blue) <= 40
+                if (near || inkPixel(pixel, light)) free++
+                total++
+                x += step
+            }
+            y += step
+        }
+        return if (total == 0) 0f else free.toFloat() / total
+    }
+
+    /**
+     * The whole bubble on one page, and the other page's fragment covered in the
+     * container's colour with nothing drawn on it. No block is ever drawn across
+     * the seam, so the page gap between two pages stops mattering.
+     */
+    private fun drawWholeOnOnePage(
+        context: Context,
+        pageA: ContentPage,
+        pageB: ContentPage,
+        bitmapA: Bitmap,
+        bitmapB: Bitmap,
+        width: Int,
+        heightA: Int,
+        heightB: Int,
+        keptA: List<TranslateBlock>,
+        keptB: List<TranslateBlock>,
+        bubble: TranslateBlock,
+        host: HostChoice,
+        keyA: String,
+        keyB: String,
+        overlay: Boolean,
+        index: Int,
+    ) {
+        val store = cache(context)
+        val style = TranslateSettings.renderStyle(context)
+        val typeface = TranslateSettings.typeface(context)
+        val scale = TranslateSettings.sizeScale(context)
+        val bold = TranslateSettings.isBold(context)
+        val hostIsA = host.host == 0
+        val hostBitmap = if (hostIsA) bitmapA else bitmapB
+        val otherBitmap = if (hostIsA) bitmapB else bitmapA
+        val hostHeight = if (hostIsA) heightA else heightB
+        val hostOffset = if (hostIsA) 0f else heightA.toFloat()
+        val otherHeight = if (hostIsA) heightB else heightA
+        val otherOffset = if (hostIsA) heightA.toFloat() else 0f
+        val hostPage = if (hostIsA) pageA else pageB
+        val otherPage = if (hostIsA) pageB else pageA
+        val hostKey = if (hostIsA) keyA else keyB
+        val otherKey = if (hostIsA) keyB else keyA
+        val hostBlocks = (
+            (if (hostIsA) keptA else keptB) + fittedBlock(bubble, width, hostHeight, hostOffset)
+            ).sortedWith(compareBy({ it.top }, { it.left }))
+        val otherBlocks = if (hostIsA) keptB else keptA
+        // The fragment's own box on the page that no longer draws it.
+        val fragment = fromPairPixels(bubble, width, otherHeight, otherOffset).let { block ->
+            block.copy(
+                top = block.top.coerceIn(0f, 1f),
+                bottom = block.bottom.coerceIn(0f, 1f),
+            )
+        }
+        val fragmentRect = RectF(
+            fragment.left * width,
+            fragment.top * otherHeight,
+            fragment.right * width,
+            fragment.bottom * otherHeight,
+        )
+        val pad = maxOf(4f, minOf(fragmentRect.width(), fragmentRect.height()) * 0.06f)
+        val covered = TranslateRenderer.coverFragment(otherBitmap, fragmentRect, pad)
+        var drawnHost: Bitmap? = null
+        var drawnOther: Bitmap? = null
+        try {
+            drawnHost = TranslateRenderer.render(
+                hostBitmap, hostBlocks, overlay, typeface, scale, bold,
+            ).first
+            drawnOther = TranslateRenderer.render(
+                covered, otherBlocks, overlay, typeface, scale, bold,
+            ).first
+            val uriHost = store.write(hostKey, hostBlocks, drawnHost, pinned = true, renderStyle = style)
+            val uriOther = store.write(otherKey, otherBlocks, drawnOther, pinned = true, renderStyle = style)
+            TranslateStore.set(hostPage.id, TranslateState.Done(hostBlocks, uriHost))
+            TranslateStore.set(otherPage.id, TranslateState.Done(otherBlocks, uriOther))
+            TranslateStore.timing(
+                "r81 boundary=$index whole page=${hostPage.id} " +
+                    "size=${host.size.roundToInt()} free=${(host.free * 100).roundToInt()}% " +
+                    "covered=${otherPage.id}",
+            )
+        } finally {
+            drawnHost?.let { if (!it.isRecycled && it !== hostBitmap) it.recycle() }
+            drawnOther?.let { if (!it.isRecycled && it !== covered) it.recycle() }
+            if (covered !== otherBitmap && !covered.isRecycled) covered.recycle()
+        }
     }
 
     private fun toPairPixels(
@@ -889,7 +1182,13 @@ object TranslateRunner {
         }
         val state = TranslateStore.mutable(page.id)
         val current = state.value
-        if (!force && (current is TranslateState.Loading || current is TranslateState.Done || current is TranslateState.Skipped)) return
+        if (!force && current is TranslateState.Loading) return
+        if (!force && (current is TranslateState.Done || current is TranslateState.Skipped)) {
+            // Already stored, from this session or an earlier one: its cut
+            // boundaries may never have been checked page by page.
+            scheduleBoundaryRepair(context, loader, page)
+            return
+        }
         if (jobs[page.id]?.isActive == true) return
         state.value = TranslateState.Loading
         TranslateStore.record("request page=${page.id} engine=${TranslateSettings.engine(context)}")
@@ -901,9 +1200,80 @@ object TranslateRunner {
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 state.value = TranslateState.Idle
                 TranslateStore.record("page timeout page=${page.id}")
+            } finally {
+                // The page has landed: its cut boundaries are checked beside it,
+                // off this call, the way a chapter run checks them.
+                if (state.value is TranslateState.Done || state.value is TranslateState.Skipped) {
+                    scheduleBoundaryRepair(context, loader, page)
+                }
             }
         }
         jobs[page.id] = job
+    }
+
+    /**
+     * The two cut boundaries beside [page], repaired after it lands and never in
+     * front of the reader: the pair above it and the pair below it, once each per
+     * session. Cheap when nothing crosses, and a boundary whose neighbour is not
+     * stored yet is left for that neighbour's own finish to pick up. Nothing here
+     * is awaited by [submit].
+     */
+    private fun scheduleBoundaryRepair(context: Context, loader: PageLoader, page: ContentPage) {
+        if (!TranslateSettings.isEnabled(context)) return
+        val pages = ReaderPageListHolder.pages
+        if (pages.isEmpty()) return
+        val index = pages.indexOfFirst { it.id == page.id }
+        if (index < 0) return
+        val upper = pages.getOrNull(index - 1)
+        val lower = pages.getOrNull(index + 1)
+        if (upper == null && lower == null) return
+        scope.launch {
+            upper?.let { repairPair(context, loader, it.toContentPage(), page, index - 1) }
+            lower?.let { repairPair(context, loader, page, it.toContentPage(), index) }
+        }
+    }
+
+    private suspend fun repairPair(
+        context: Context,
+        loader: PageLoader,
+        pageA: ContentPage,
+        pageB: ContentPage,
+        index: Int,
+    ) {
+        val pair = "${pageA.id}|${pageB.id}"
+        if (!boundaryChecked.add(pair)) return
+        var first: Bitmap? = null
+        var second: Bitmap? = null
+        try {
+            first = loadBitmap(context, loader, pageA) ?: return
+            second = loadBitmap(context, loader, pageB) ?: return
+            val overlay = TranslateSettings.isOverlayBackground(context)
+            val config = aiConfig(context)
+            val session = TranslateSession(
+                context,
+                mangaId = TranslateSettings.currentMangaId(context),
+                sourceLanguage = TranslateSettings.sourceLanguage(context),
+                title = ReaderPageListHolder.mangaTitle,
+                immediateReview = config == null,
+            )
+            val outcome = repairOneBoundary(
+                context, pageA, pageB, first, second, session, overlay, index, config,
+            )
+            // Nothing crossed, or the neighbour's form is not stored yet: the
+            // neighbour's own finish schedules this pair again.
+            if (outcome == 0) boundaryChecked.remove(pair)
+        } catch (e: CancellationException) {
+            boundaryChecked.remove(pair)
+            throw e
+        } catch (e: Throwable) {
+            TranslateStore.timing(
+                "r81 boundary=$index kept as it was: " +
+                    (e.message ?: e::class.java.simpleName),
+            )
+        } finally {
+            first?.let { if (!it.isRecycled) it.recycle() }
+            second?.let { if (!it.isRecycled) it.recycle() }
+        }
     }
 
     private suspend fun runPage(
@@ -919,6 +1289,9 @@ object TranslateRunner {
         queued: Boolean = false,
         chapterSession: TranslateSession? = null,
     ) {
+        // This run's ownership of the page, taken before anything is read, so a
+        // boundary repair that starts later is the one that wins.
+        val stamp = newPageStamp()
         val store = cache(context)
         val overlay = TranslateSettings.isOverlayBackground(context)
         val config = if (fastOnly || reuseBlocks != null) null else aiConfig(context)
@@ -1002,7 +1375,7 @@ object TranslateRunner {
                     if (fastBlocks.isEmpty()) throw IllegalStateException("no text found on this page")
                     fastByOriginal = fastBlocks.associate { it.original to it.translated }
                     val renderStarted = System.currentTimeMillis()
-                    publish(context, page_, page.id, fastBlocks, overlay, store.key(page.id, overlay, FAST_TAG), state, "fast", pinned)
+                    publish(context, page_, page.id, fastBlocks, overlay, store.key(page.id, overlay, FAST_TAG), state, "fast", pinned, stamp)
                     renderMs += System.currentTimeMillis() - renderStarted
                 }
 
@@ -1059,6 +1432,7 @@ object TranslateRunner {
                         state,
                         "ai ${config.model}",
                         pinned,
+                        stamp,
                     )
                     renderMs += System.currentTimeMillis() - aiRenderStarted
                     TranslateStore.record("ai page=${page.id} model=${config.model} bubbles=${aiBlocks.size}")
@@ -1090,7 +1464,12 @@ object TranslateRunner {
         state: MutableStateFlow<TranslateState>,
         tag: String,
         pinned: Boolean,
+        stamp: Long,
     ) {
+        if (newerWriter(pageId, stamp)) {
+            TranslateStore.record("r81 skip page=$pageId $tag, a newer writer owns it")
+            return
+        }
         val store = cache(context)
         val style = TranslateSettings.renderStyle(context)
         val (rendered, report) = TranslateRenderer.render(
@@ -1108,6 +1487,7 @@ object TranslateRunner {
         )
         val uri = store.write(key, blocks, rendered, pinned, style)
         if (rendered !== source) rendered.recycle()
+        pageStamps[pageId] = stamp
         state.value = TranslateState.Done(blocks, uri)
         TranslateStore.record("done page=$pageId blocks=${blocks.size} $tag")
         if (!pinned) {
@@ -1688,6 +2068,9 @@ object TranslateRunner {
     private const val QUEUE_CONCURRENCY = 3
 
     private const val FAST_TAG = "fast"
+
+    /** How much of a destination box must be container or lettering for a page to host a bubble. */
+    private const val HOST_FREE_SHARE = 0.90f
     private const val AI_PAUSE_MS = 60_000L
 
     /** A page that has not finished by then is a page that will not finish: give up and move on. */
