@@ -326,6 +326,14 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             val raw = translations[block.original.trim()].orEmpty()
             val guarded = TranslateTextCleanup.guardOutput(block.original, raw)
             val translated = UtteranceJoin.normalizeArabic(guarded)
+            TranslateStore.record(
+                "bubble page=$pageId box=" +
+                    "${"%.3f".format(block.left)},${"%.3f".format(block.top)}-" +
+                    "${"%.3f".format(block.right)},${"%.3f".format(block.bottom)} " +
+                    "ocr=${block.original.replace(Regex("\\s+"), " ").take(72)} " +
+                    "raw=${raw.replace(Regex("\\s+"), " ").take(72)} " +
+                    "final=${translated.replace(Regex("\\s+"), " ").take(72)}",
+            )
             if (translated.isBlank() || UtteranceJoin.isForeignAnswer(block.original, translated)) {
                 null
             } else {
