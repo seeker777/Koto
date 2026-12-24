@@ -125,10 +125,7 @@ object TranslateRenderer {
         // and a hard black slab against gradient art (Ahmed's MADNESS page).
         if (fillBackground) {
             for (item in placed) {
-                // Cover the full original glyph bounds when translated lines
-                // wrap differently from the Korean source; narrow feather-only
-                // margins left fragments of the source lettering between lines.
-                val reach = max(item.pad * 2.5f, min(item.right - item.left, item.bottom - item.top) * 0.10f)
+                val reach = item.pad * 1.5f
                 val patchLeft = max(0f, item.left - reach)
                 val patchTop = max(0f, item.top - reach)
                 val patchRight = min(output.width.toFloat(), item.right + reach)
