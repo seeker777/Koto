@@ -381,9 +381,13 @@ object TranslateRunner {
             ?: if (store.hasNoText(pageA.id)) emptyList() else return 0
         val blocksB = store.read(keyB)?.first
             ?: if (store.hasNoText(pageB.id)) emptyList() else return 0
-        if (!blocksNearCut(blocksA, blocksB, width, heightA, heightB) &&
-            !inkAcrossCut(bitmapA, bitmapB)
-        ) {
+        val nearCut = blocksNearCut(blocksA, blocksB, width, heightA, heightB)
+        val inkCrosses = if (nearCut) false else inkAcrossCut(bitmapA, bitmapB)
+        TranslateStore.timing(
+            "r69 boundary=$index pages=${pageA.id}/${pageB.id} " +
+                "blocks=${blocksA.size}/${blocksB.size} near=$nearCut ink=$inkCrosses",
+        )
+        if (!nearCut && !inkCrosses) {
             return 0
         }
 
