@@ -68,12 +68,6 @@ object TranslateRunner {
     /** Reader page boundaries already checked this session, "upperId|lowerId". */
     private val boundaryAttempts = ConcurrentHashMap.newKeySet<String>()
 
-    /** AI boundary repairs deferred by a rate limit, retried a bounded number of times. */
-    private val boundaryRetries = ConcurrentHashMap<String, Int>()
-
-    /** Pages the AI background walk must continue past when they land. */
-    private val aiChainPages = ConcurrentHashMap.newKeySet<Long>()
-
     /** One stored form (fast or AI) of a page pair at a cut boundary. */
     private data class BoundaryForm(
         val tag: String,
@@ -477,15 +471,12 @@ object TranslateRunner {
         fun stored(page: ContentPage, tag: String): List<TranslateBlock>? =
             store.read(store.key(page.id, overlay, tag))?.first
                 ?: if (tag == FAST_TAG && store.hasNoText(page.id)) emptyList() else null
-        // x3: a page read in the pure AI engine stores only its AI form --
-        // runPage draws no fast page first -- so requiring the fast pair
-        // here is exactly why x2 never repaired an AI page by page read,
-        // while hybrid (fast + AI) and an AI chapter download (fast drawn,
-        // AI mirrored into it) both repaired. A complete pair in either
-        // stored form is enough; with no AI engine selected the fast pair
-        // is still required, exactly as before.
         val blocksA = stored(pageA, FAST_TAG)
         val blocksB = stored(pageB, FAST_TAG)
+        if (blocksA == null || blocksB == null) {
+            boundaryAttempts.remove(attempt)
+            return
+        }
         if (store.isArchivedKey(store.key(pageA.id, overlay, FAST_TAG)) ||
             store.isArchivedKey(store.key(pageB.id, overlay, FAST_TAG))
         ) {
@@ -498,19 +489,9 @@ object TranslateRunner {
         // anything else never loads the neighbour.
         val aiTag = config?.let { aiTag(it) } ?: settingsAiTag(context)
         val forms = listOfNotNull(
-            if (blocksA != null && blocksB != null) blocksA to blocksB else null,
-            if (config != null) {
-                stored(pageA, aiTag)?.let { a -> stored(pageB, aiTag)?.let { b -> a to b } }
-            } else {
-                null
-            },
+            blocksA to blocksB,
+            stored(pageA, aiTag)?.let { a -> stored(pageB, aiTag)?.let { b -> a to b } },
         )
-        if (forms.isEmpty()) {
-            // The neighbour's form has not landed yet; its own finish
-            // schedules this boundary again.
-            boundaryAttempts.remove(attempt)
-            return
-        }
         val suspicious = forms.any { (a, b) ->
             a.any { it.bottom <= 1.001f && 1f - it.bottom <= 0.04f } ||
                 b.any { it.top >= -0.001f && it.top <= 0.04f } ||
@@ -541,39 +522,17 @@ object TranslateRunner {
                 title = ReaderPageListHolder.mangaTitle,
                 immediateReview = config == null,
             )
-            val outcome = repairOneBoundary(
+            repairOneBoundary(
                 context, pageA, pageB, first, second, session, overlay, index,
                 config, pinned = false,
-                aiOnly = TranslateSettings.engine(context) == TranslateEngine.AI,
             )
-            if (outcome != 3) boundaryRetries.remove(attempt)
-            if (outcome == 3) {
-                // The AI crossing could not run (rate limit): the pages
-                // keep the AI reading they have -- no free translation is
-                // written into the AI form -- and the boundary is retried
-                // after the pause, a bounded number of times.
-                val retries = (boundaryRetries[attempt] ?: 0) + 1
-                boundaryRetries[attempt] = retries
-                boundaryAttempts.remove(attempt)
-                if (retries <= 2) {
-                    scope.launch {
-                        val wait = aiPausedUntil - System.currentTimeMillis()
-                        if (wait > 0) delay(wait + 500L) else delay(30_000L)
-                        scheduleBoundaryRepair(context, loader, pageA)
-                    }
-                }
-            }
         } finally {
             bitmapA?.let { if (!it.isRecycled) it.recycle() }
             bitmapB?.let { if (!it.isRecycled) it.recycle() }
         }
     }
 
-    /**
-     * 0 = not triggered, 1 = read across the cut, 2 = a bubble was made
-     * whole, 3 = the AI crossing could not run and may be retried later
-     * (pure AI reader pages only; chapter and hybrid runs never return it).
-     */
+    /** 0 = not triggered, 1 = read across the cut, 2 = a bubble was made whole. */
     private suspend fun repairOneBoundary(
         context: Context,
         pageA: ContentPage,
@@ -585,7 +544,6 @@ object TranslateRunner {
         index: Int,
         aiConfig: AiConfig? = null,
         pinned: Boolean = true,
-        aiOnly: Boolean = false,
     ): Int {
         // One strip cut in slices: same width, or the pages are not one strip.
         if (bitmapA.width != bitmapB.width) return 0
@@ -601,14 +559,10 @@ object TranslateRunner {
         if (store.isArchivedKey(fastKeyA) || store.isArchivedKey(fastKeyB)) return 0
         // A page with neither blocks nor a no-text mark failed its own run:
         // writing a bridge-only page over it would hide the rest forever.
-        // A pure AI reader page has no fast form at all, though: that is
-        // a finished page, not a failed one, and its AI form below is the
-        // pair to repair. Only when neither form is complete is there
-        // nothing safe to redraw.
         val fastA = store.read(fastKeyA)?.first
-            ?: if (store.hasNoText(pageA.id)) emptyList() else null
+            ?: if (store.hasNoText(pageA.id)) emptyList() else return 0
         val fastB = store.read(fastKeyB)?.first
-            ?: if (store.hasNoText(pageB.id)) emptyList() else null
+            ?: if (store.hasNoText(pageB.id)) emptyList() else return 0
         // Every stored form of the pair is repaired, not only the fast
         // one: hydrate prefers the AI page, so a fast-only repair would
         // stay invisible exactly where Ahmed reads. The AI form joins
@@ -624,12 +578,7 @@ object TranslateRunner {
         } else {
             null
         }
-        val fastForm = if (fastA != null && fastB != null) {
-            BoundaryForm(FAST_TAG, fastKeyA, fastKeyB, fastA, fastB)
-        } else {
-            null
-        }
-        if (fastForm == null && aiForm == null) return 0
+        val fastForm = BoundaryForm(FAST_TAG, fastKeyA, fastKeyB, fastA, fastB)
         // Written in display order: the form hydrate would show is drawn
         // last, so the reader state ends on that form's repaired page.
         val forms = if (aiConfig != null) {
@@ -641,8 +590,7 @@ object TranslateRunner {
         val inkCrosses = if (nearCut) false else inkAcrossCut(bitmapA, bitmapB)
         TranslateStore.timing(
             "r69 boundary=$index pages=${pageA.id}/${pageB.id} " +
-                "blocks=${fastA?.size}/${fastB?.size} ai=${aiA?.size}/${aiB?.size} " +
-                "near=$nearCut ink=$inkCrosses",
+                "blocks=${fastA.size}/${fastB.size} near=$nearCut ink=$inkCrosses",
         )
         if (!nearCut && !inkCrosses) {
             return 0
@@ -739,16 +687,6 @@ object TranslateRunner {
                 if (e.message?.contains("429") == true) {
                     aiPausedUntil = System.currentTimeMillis() + AI_PAUSE_MS
                 }
-                if (aiOnly) {
-                    // Pure AI: a free translation written into the AI form
-                    // would be a fast page claiming to be the AI one.
-                    // Keep both pages as they are and retry later.
-                    TranslateStore.timing(
-                        "x3 boundary=$index ai crossing failed, kept for retry: " +
-                            (e.message ?: e::class.java.simpleName),
-                    )
-                    return 3
-                }
                 TranslateStore.timing(
                     "x2 boundary=$index ai crossing failed, free path: " +
                         (e.message ?: e::class.java.simpleName),
@@ -757,7 +695,6 @@ object TranslateRunner {
             }
         }
         if (whole.isEmpty()) {
-            if (aiOnly) return 3
             whole = engine.translateBlocks(
                 crossing,
                 TranslateSettings.sourceLanguage(context),
@@ -1207,84 +1144,7 @@ object TranslateRunner {
         TranslateNotice.show(context, "Chapter translation cleared")
     }
 
-    fun submit(context: Context, loader: PageLoader, page: ContentPage, force: Boolean = false) =
-        submitInternal(context, loader, page, force, userPage = true, chainNext = false)
-
-    /**
-     * x3: reading page by page in the pure AI engine prepares the
-     * neighbour a cut bubble needs, instead of waiting for Ahmed to
-     * reach it or download the chapter. The page he is on and the next
-     * page go first (the reader's two slots); from there the rest of
-     * the chapter continues one page at a time in the background, each
-     * finished page starting the following one, so a jump ahead never
-     * queues behind a whole chapter of background work. A page already
-     * stored costs no AI call, a failed or rate-limited page stops the
-     * walk (reaching it retries it as his page), and nothing here runs
-     * for the fast or hybrid engines, whose behaviour is unchanged.
-     */
-    private fun prepareAiNeighbours(context: Context, loader: PageLoader, page: ContentPage) {
-        if (TranslateSettings.engine(context) != TranslateEngine.AI) return
-        if (aiConfig(context) == null) return
-        val pages = ReaderPageListHolder.pages
-        val index = pages.indexOfFirst { it.id == page.id }
-        if (index < 0) return
-        val chapterId = pages[index].chapterId
-        val next = (index + 1 until pages.size).firstOrNull {
-            !pages[it].isChapterBreak && pages[it].chapterId == chapterId
-        }
-        val previous = (index - 1 downTo 0).firstOrNull {
-            !pages[it].isChapterBreak && pages[it].chapterId == chapterId
-        }
-        // Next first: it takes the second reader slot beside his page.
-        next?.let {
-            submitInternal(context, loader, pages[it].toContentPage(), force = false,
-                userPage = false, chainNext = true)
-        }
-        // The previous page only when its AI form is not already stored:
-        // a jump into the middle of a chapter can land on the lower half
-        // of a cut bubble, and the pair cannot be repaired without it.
-        previous?.let {
-            val previousPage = pages[it].toContentPage()
-            val store = cache(context)
-            val overlay = TranslateSettings.isOverlayBackground(context)
-            val config = aiConfig(context) ?: return@let
-            // A Done state alone is not enough: it may be a fast page
-            // from an earlier hybrid read, and the AI pair is what the
-            // boundary repair needs.
-            val stored = store.read(store.key(previousPage.id, overlay, aiTag(config))) != null ||
-                store.hasNoText(previousPage.id)
-            if (!stored) {
-                submitInternal(context, loader, previousPage, force = false,
-                    userPage = false, chainNext = false)
-            }
-        }
-    }
-
-    /** The background walk's next step, after a prepared page lands. */
-    private fun chainAiNext(context: Context, loader: PageLoader, page: ContentPage) {
-        if (TranslateSettings.engine(context) != TranslateEngine.AI) return
-        if (aiConfig(context) == null) return
-        if (System.currentTimeMillis() < aiPausedUntil) return
-        if (!TranslateSettings.isEnabled(context)) return
-        val pages = ReaderPageListHolder.pages
-        val index = pages.indexOfFirst { it.id == page.id }
-        if (index < 0) return
-        val chapterId = pages[index].chapterId
-        val next = (index + 1 until pages.size).firstOrNull {
-            !pages[it].isChapterBreak && pages[it].chapterId == chapterId
-        } ?: return
-        submitInternal(context, loader, pages[next].toContentPage(), force = false,
-            userPage = false, chainNext = true)
-    }
-
-    private fun submitInternal(
-        context: Context,
-        loader: PageLoader,
-        page: ContentPage,
-        force: Boolean,
-        userPage: Boolean,
-        chainNext: Boolean,
-    ) {
+    fun submit(context: Context, loader: PageLoader, page: ContentPage, force: Boolean = false) {
         this.loader = loader
         if (!TranslateSettings.isEnabled(context)) return
         if (autoPaused && !force) return
@@ -1305,28 +1165,14 @@ object TranslateRunner {
         }
         val state = TranslateStore.mutable(page.id)
         val current = state.value
-        if (!force && current is TranslateState.Loading) {
-            if (chainNext) aiChainPages.add(page.id)
-            if (userPage) prepareAiNeighbours(context, loader, page)
-            return
-        }
+        if (!force && current is TranslateState.Loading) return
         if (!force && (current is TranslateState.Done || current is TranslateState.Skipped)) {
             // Already stored -- from this session or an earlier one. Its
             // cut boundaries may never have been checked page by page.
             scheduleBoundaryRepair(context, loader, page)
-            if (userPage) prepareAiNeighbours(context, loader, page)
-            // A stored page in the background walk passes the walk on,
-            // off this call stack: a long stored run must not recurse.
-            if (chainNext) scope.launch { chainAiNext(context, loader, page) }
             return
         }
-        if (jobs[page.id]?.isActive == true) {
-            // His page is already on its way (perhaps as the prepared
-            // neighbour): its own neighbour is prepared beside it now.
-            if (chainNext) aiChainPages.add(page.id)
-            if (userPage) prepareAiNeighbours(context, loader, page)
-            return
-        }
+        if (jobs[page.id]?.isActive == true) return
         state.value = TranslateState.Loading
         TranslateStore.record("request page=${page.id} engine=${TranslateSettings.engine(context)}")
         val job = scope.launch {
@@ -1339,25 +1185,13 @@ object TranslateRunner {
                 // the way a whole-chapter run always has.
                 if (state.value is TranslateState.Done || state.value is TranslateState.Skipped) {
                     scheduleBoundaryRepair(context, loader, page)
-                    if (chainNext || aiChainPages.remove(page.id)) {
-                        chainAiNext(context, loader, page)
-                    }
-                } else {
-                    // A failed or rate-limited page stops the walk;
-                    // reaching it retries it as his page.
-                    aiChainPages.remove(page.id)
                 }
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
-                aiChainPages.remove(page.id)
                 state.value = TranslateState.Idle
                 TranslateStore.record("page timeout page=${page.id}")
             }
         }
         jobs[page.id] = job
-        // Beside his page, not after it: the neighbour a cut bubble
-        // needs is ready when his page lands, and the repair above can
-        // then run before he scrolls into the cut half.
-        if (userPage) prepareAiNeighbours(context, loader, page)
     }
 
     private suspend fun runPage(
@@ -1846,8 +1680,7 @@ object TranslateRunner {
         while (i < pages.size && added < count) {
             val next = pages[i]
             if (!next.isChapterBreak) {
-                submitInternal(context, loader, next.toContentPage(), force = false,
-                    userPage = false, chainNext = false)
+                submit(context, loader, next.toContentPage())
                 added++
             }
             i++
