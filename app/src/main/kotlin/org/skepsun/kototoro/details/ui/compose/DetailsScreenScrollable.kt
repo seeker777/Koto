@@ -80,6 +80,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import org.skepsun.kototoro.migration.ui.duplicate.duplicateSourceTitle
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -273,6 +274,13 @@ internal fun DetailsScrollableContent(
                     .fillMaxWidth()
                     .detailsReveal(RevealGroup.Metadata)
                     .padding(horizontal = outerHorizontalPadding, vertical = 8.dp),
+            )
+        }
+        if (savedElsewhere != null) {
+            OtherSourceFavouriteNotice(
+                source = org.skepsun.kototoro.core.model.ContentSource(savedElsewhere.source),
+                onClick = { onOpenFavourite(savedElsewhere.id) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = outerHorizontalPadding, vertical = 4.dp),
             )
         }
         if (sourceHealthNotice != null) {
@@ -513,6 +521,35 @@ internal fun DetailsScrollableContent(
             }
         }
         Spacer(modifier = Modifier.height(bottomSpacerHeight))
+    }
+}
+
+@Composable
+private fun OtherSourceFavouriteNotice(source: ContentSource, onClick: () -> Unit, modifier: Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(painterResource(R.drawable.ic_heart), contentDescription = null, modifier = Modifier.size(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.details_possible_favourite), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = duplicateSourceTitle(source),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(painterResource(R.drawable.ic_arrow_forward), contentDescription = null, modifier = Modifier.size(18.dp))
+        }
     }
 }
 

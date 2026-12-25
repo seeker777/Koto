@@ -588,23 +588,50 @@ private fun DetailsScreenContent(
         )
     }
     val snackbarHostState = remember { SnackbarHostState() }
+    val duplicateViewModel: org.skepsun.kototoro.migration.ui.duplicate.DuplicateFavouriteViewModel = hiltViewModel()
+    val duplicateResult by duplicateViewModel.duplicates.collectAsStateWithLifecycle()
+    var pendingDuplicateCheck by remember { mutableStateOf(false) }
+    var skipDuplicateSheet by remember { mutableStateOf(false) }
     // A plain tap on the heart saves into the default category when one is set; a long press always asks.
+    var saveToDefaultCategory by remember { mutableStateOf(false) }
     val favouriteScope = rememberCoroutineScope()
     val startFavouriteFlow: (Boolean) -> Unit = { useDefault ->
-        if (useDefault && content != null && favouriteCategories.isEmpty()) {
-            favouriteScope.launch {
-                if (!viewModel.saveToDefaultFavouriteCategory()) {
-                    detailsScreenState.setShowFavoriteDialog(true)
-                }
-            }
+        val current = content
+        if (current != null && favouriteCategories.isEmpty()) {
+            skipDuplicateSheet = false
+            saveToDefaultCategory = useDefault
+            pendingDuplicateCheck = true
+            duplicateViewModel.check(current)
         } else {
             detailsScreenState.setShowFavoriteDialog(true)
         }
     }
+    val sourceHealth by duplicateViewModel.health.collectAsStateWithLifecycle()
     val isFavourite = favouriteCategories.isNotEmpty()
     val previewContent = content?.takeIf { isWorkActionEnabled && !isFavourite }
-    val savedElsewhere: FavouriteTitle? = null
-    val healthKind = DetailsSourceNoticeKind.NONE
+    var savedElsewhere by remember(previewContent?.id, previewContent?.source?.name) {
+        mutableStateOf<FavouriteTitle?>(null)
+    }
+    LaunchedEffect(lifecycleOwner, previewContent?.id, previewContent?.source?.name,
+        previewContent?.title, previewContent?.altTitles) {
+        val current = previewContent ?: return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            savedElsewhere = duplicateViewModel.preview(current)
+        }
+    }
+    LaunchedEffect(content?.id, isFavourite) {
+        val current = content ?: return@LaunchedEffect
+        if (isFavourite) duplicateViewModel.loadHealth(current)
+    }
+    val healthKind = when (sourceHealth) {
+        org.skepsun.kototoro.migration.domain.SourceHealthStatus.UNINSTALLED -> DetailsSourceNoticeKind.UNINSTALLED
+        org.skepsun.kototoro.migration.domain.SourceHealthStatus.BROKEN -> DetailsSourceNoticeKind.BROKEN
+        org.skepsun.kototoro.migration.domain.SourceHealthStatus.FAILING -> DetailsSourceNoticeKind.FAILING
+        // A disabled or merely suspicious source still works; the entry being open proves it, so no migrate prompt.
+        org.skepsun.kototoro.migration.domain.SourceHealthStatus.SUSPICIOUS,
+        org.skepsun.kototoro.migration.domain.SourceHealthStatus.DISABLED,
+        org.skepsun.kototoro.migration.domain.SourceHealthStatus.HEALTHY -> DetailsSourceNoticeKind.NONE
+    }
     // A load that failed because the source cannot serve content is the same news as the health
     // warning, so it feeds the inline notice instead of a snackbar pinned over the "Read" dock.
     var sourceUnavailable by remember(content?.id) { mutableStateOf(false) }
@@ -2144,6 +2171,52 @@ private fun DetailsScreenContent(
                     handleActionClick(DetailsAction.DeleteLocal)
                 },
             )
+            }
+
+            val pendingDuplicateResult = if (pendingDuplicateCheck && content != null) duplicateResult else null
+            LaunchedEffect(
+                pendingDuplicateCheck,
+                content?.id,
+                pendingDuplicateResult,
+                skipDuplicateSheet,
+                saveToDefaultCategory,
+            ) {
+                if (
+                    pendingDuplicateCheck &&
+                    content != null &&
+                    pendingDuplicateResult != null &&
+                    (pendingDuplicateResult.isEmpty() || skipDuplicateSheet)
+                ) {
+                    pendingDuplicateCheck = false
+                    if (saveToDefaultCategory) {
+                        favouriteScope.launch {
+                            if (!viewModel.saveToDefaultFavouriteCategory()) {
+                                detailsScreenState.setShowFavoriteDialog(true)
+                            }
+                        }
+                    } else {
+                        detailsScreenState.setShowFavoriteDialog(true)
+                    }
+                }
+            }
+            if (
+                pendingDuplicateCheck &&
+                content != null &&
+                pendingDuplicateResult != null &&
+                pendingDuplicateResult.isNotEmpty() &&
+                !skipDuplicateSheet
+            ) {
+                org.skepsun.kototoro.migration.ui.duplicate.DuplicateFavouriteSheet(
+                    content = content,
+                    duplicates = pendingDuplicateResult,
+                    viewModel = duplicateViewModel,
+                    onOpen = { id ->
+                        pendingDuplicateCheck = false
+                        appRouter.openDetails(id)
+                    },
+                    onAddAnyway = { skipDuplicateSheet = true },
+                    onDismiss = { pendingDuplicateCheck = false },
+                )
             }
 
             if (showFavoriteDialog && isWorkActionEnabled && content != null) {
