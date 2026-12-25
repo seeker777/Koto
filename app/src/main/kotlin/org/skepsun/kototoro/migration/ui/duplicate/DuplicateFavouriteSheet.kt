@@ -183,7 +183,7 @@ private fun DuplicateCard(entry: DuplicateEntry, onOpen: () -> Unit, onSwitch: (
 
 /** Cover request carrying the source, so covers that need source headers or cookies load. */
 @Composable
-private fun coverRequest(url: String?, source: ContentSource): ImageRequest {
+private fun coverRequest(url: String?, source: org.skepsun.kototoro.parsers.model.ContentSource): ImageRequest {
     val context = LocalContext.current
     return remember(url, source) {
         ImageRequest.Builder(context).data(url).mangaSourceExtra(source).crossfade(true).build()
