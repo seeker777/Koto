@@ -320,9 +320,13 @@ fun ChaptersScreenRoot(
                 .reconcile(context, chapterIds)
             viewModel.rebuildTranslationMarks(chapterIds)
             // A chapter whose translation was interrupted resumes from the pages still missing.
+            // r82: never in AI mode. The mark stays for a switch back to FAST or HYBRID, but
+            // nothing starts translating a chapter he never opened on his own key.
+            val aiMode = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
+                .engine(context) == org.skepsun.kototoro.reader.mangatranslate.TranslateEngine.AI
             val pending = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
                 .pendingChapters(context)
-            if (pending.isNotEmpty()) {
+            if (!aiMode && pending.isNotEmpty()) {
                 val visible = collapsedChapters.filterIsInstance<ChapterListItem>()
                     .map { it.chapter.id }
                     .filter { it in pending }
