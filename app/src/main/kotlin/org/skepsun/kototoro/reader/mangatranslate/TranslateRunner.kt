@@ -105,10 +105,6 @@ object TranslateRunner {
     @Volatile
     private var chapterJob: Job? = null
 
-    /** The chapter a run is on now, so cancelling it also clears its pending mark. */
-    @Volatile
-    private var runningChapterId: Long = 0L
-
     /** Fetches a page with no screen behind it: the queue's fallback when the reader's loader is gone. */
     @Volatile
     private var pageFetcher: TranslatePageFetcher? = null
@@ -1185,8 +1181,6 @@ object TranslateRunner {
             }
         }
         ChapterTranslationStatus.clear(chapterId)
-        // r82: a chapter he deleted must not be picked up again as pending.
-        TranslateSettings.removePendingChapter(context, chapterId)
         TranslateStore.record("chapter cleared chapter=$chapterId pages=$removed")
         TranslateNotice.show(context, "Chapter translation cleared")
     }
@@ -1401,10 +1395,6 @@ object TranslateRunner {
                     renderMs += System.currentTimeMillis() - renderStarted
                 }
 
-                // r82: no key, no page. AI mode never borrows the free engine.
-                if (mode == TranslateEngine.AI && config == null) {
-                    throw IllegalStateException("ai mode without a key")
-                }
                 if (config != null) {
                     if (mode == TranslateEngine.AI) {
                         // nothing was drawn yet: the AI answer is the only page
@@ -1706,24 +1696,24 @@ object TranslateRunner {
         this.loader = loader
         val chapterStore = cache(context)
         val overlayFlag = TranslateSettings.isOverlayBackground(context)
-        // r82: an AI chapter is an AI chapter from its first page to its last. The
-        // free engine never runs on it, its pages are keyed under the AI tag, and
-        // nothing is packed under the free engine's key.
+        // r82: in AI mode the pages this chapter runs are translated by the AI, and
+        // the boundary repair that follows them too. Which pages are missing is still
+        // read from the stored pages, so a chapter that is already translated runs
+        // nothing at all rather than re-running the whole chapter.
         val aiMode = isAiMode(context)
         val chapterAi = if (aiMode) aiConfig(context) else null
-        val chapterTag = chapterAi?.let { aiTag(it) } ?: FAST_TAG
         val missing = pages.filter { page ->
-            val key = chapterStore.key(page.id, overlayFlag, chapterTag)
+            val key = chapterStore.key(page.id, overlayFlag, FAST_TAG)
             if (chapterStore.hasNoText(page.id)) return@filter false
             !chapterStore.hasCurrentPage(key)
         }
         if (missing.isEmpty()) {
             // Nothing left to do: keep what is there and say so, instead of a tap that does nothing.
-            pages.forEach { chapterStore.promote(chapterStore.key(it.id, overlayFlag, chapterTag)) }
+            pages.forEach { chapterStore.promote(chapterStore.key(it.id, overlayFlag, FAST_TAG)) }
             chapterStore.writeManifest(chapterId, pages.map { it.id })
             chapterStore.writeOrder(chapterId, pages.map { it.id })
             chapterStore.markChapterDone(chapterId, pages.size)
-            if (!aiMode && !mangaTitle.isNullOrBlank()) {
+            if (!mangaTitle.isNullOrBlank()) {
                 runCatching { chapterStore.packChapter(mangaTitle, chapterId, chapterNo, chapterName, pages.map { it.id }) }
             }
             TranslateSettings.removePendingChapter(context, chapterId)
@@ -1740,7 +1730,6 @@ object TranslateRunner {
             return
         }
         val startedAt = System.currentTimeMillis()
-        runningChapterId = chapterId
         TranslateSettings.addPendingChapter(context, chapterId)
         // The page list is written before the first page, so a chapter that finished with pages it
         // could not translate still knows its own shape after a restart.
@@ -1898,7 +1887,7 @@ object TranslateRunner {
             }
             // Pack what the run produced, finished or not: the CBZ is the chapter, and a
             // later run that lands the missing pages repacks the same archive in place.
-            if (done > 0 && !aiMode && !mangaTitle.isNullOrBlank()) {
+            if (done > 0 && !mangaTitle.isNullOrBlank()) {
                 val packed = runCatching {
                     cache(context).packChapter(mangaTitle, chapterId, chapterNo, chapterName, pages.map { it.id })
                 }.getOrDefault(false)
@@ -1910,7 +1899,6 @@ object TranslateRunner {
             // Finished, even with pages that failed: only a run that never reached this point is
             // still pending, so a partial chapter is never picked up again on its own.
             TranslateSettings.removePendingChapter(context, chapterId)
-            if (runningChapterId == chapterId) runningChapterId = 0L
             chapterStateFlow.value = ChapterState(
                 pages.size, done, failed, false, chapterIndex, chapterCount, queueBase, queueTotal,
             )
@@ -2049,12 +2037,6 @@ object TranslateRunner {
     fun cancelChapter() {
         chapterJob?.cancel()
         chapterJob = null
-        // r82: a chapter he cancelled must not come back on its own later.
-        val cancelled = runningChapterId
-        if (cancelled != 0L) {
-            appContext?.let { TranslateSettings.removePendingChapter(it, cancelled) }
-            runningChapterId = 0L
-        }
         chapterStateFlow.value = chapterStateFlow.value?.copy(running = false)
         TranslateStore.record("chapter cancelled")
     }
