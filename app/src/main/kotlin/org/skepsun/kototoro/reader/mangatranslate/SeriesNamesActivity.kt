@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import org.skepsun.kototoro.R
 import org.skepsun.kototoro.core.ui.theme.KototoroTheme
 import org.skepsun.kototoro.settings.compose.SettingsActionPreference
@@ -62,6 +64,7 @@ private fun NamesScreen(activity: ComponentActivity) {
     }
     var draft by remember { mutableStateOf<NameDraft?>(null) }
     var deleting by remember { mutableStateOf<RememberedName?>(null) }
+    var extracting by remember { mutableStateOf(false) }
 
     fun reload() {
         entries = TranslateSession.rememberedNames(activity, mangaId, language)
@@ -104,13 +107,26 @@ private fun NamesScreen(activity: ComponentActivity) {
                     }
                     item {
                         SettingsActionPreference(
-                            title = "إعادة الاستخراج",
-                            summary = "يمسح الأسماء التلقائية ويسيب اللي كتبتها، ويستخرج من أول صفحة جديدة",
+                            title = if (extracting) "بيستخرج..." else "إعادة الاستخراج",
+                            summary = "يمسح الأسماء التلقائية ويسيب اللي كتبتها، ويستخرج تاني من الصفحات اللي قريتها",
                             iconRes = R.drawable.ic_auto_fix,
                         ) {
-                            TranslateSession.forgetLearned(activity, mangaId, language)
-                            TranslateSession.clearExtractionAttempt(activity, mangaId, language)
-                            reload()
+                            if (!extracting) {
+                                extracting = true
+                                TranslateSession.forgetLearned(activity, mangaId, language)
+                                TranslateSession.clearExtractionAttempt(activity, mangaId, language)
+                                reload()
+                                activity.lifecycleScope.launch {
+                                    val message = extractNamesNow(activity, mangaId, language)
+                                    extracting = false
+                                    reload()
+                                    android.widget.Toast.makeText(
+                                        activity,
+                                        message,
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                            }
                         }
                     }
                 }
@@ -181,4 +197,43 @@ private fun NamesScreen(activity: ComponentActivity) {
             },
         )
     }
+}
+
+/**
+ * r86: the button builds the list now, from what this series already translated,
+ * instead of telling him to go and translate a new page. The pages he read carry
+ * the cast, and they are already on disk: the stored sample first, then the pages
+ * of the open reader, under whichever engine stored them.
+ */
+private suspend fun extractNamesNow(
+    activity: ComponentActivity,
+    mangaId: Long,
+    language: String,
+): String {
+    if (mangaId == 0L) return "مفيش سلسلة مفتوحة"
+    val config = TranslateSession.aiConfig(activity) ?: return "محتاج مفتاح AI والمحرك على AI"
+    val cache = TranslateCache(activity)
+    val engines = listOf(TranslateSession.aiTag(config), "fast")
+    val texts = ArrayList<String>()
+    texts.addAll(TranslateSession.nameSample(activity, mangaId, language))
+    if (texts.size < 20) {
+        for (page in ReaderPageListHolder.pages) {
+            val blocks = engines.firstNotNullOfOrNull { engine ->
+                listOf(false, true).firstNotNullOfOrNull { overlay ->
+                    cache.read(cache.key(page.id, overlay, engine))?.first
+                }
+            } ?: continue
+            texts.addAll(blocks.map { it.original })
+            if (texts.size >= 60) break
+        }
+    }
+    val sample = texts.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(60)
+    if (sample.isEmpty()) return "لسه مفيش نص متخزن للسلسلة دي — افتح صفحة فيها الأول"
+    val names = NameExtraction.extract(TranslateSession.AI, config, sample)
+    if (names.isEmpty()) return "مفيش أسماء طلعت من الصفحات دي"
+    for ((name, arabic) in names) {
+        TranslateSession.rememberName(activity, mangaId, language, name, arabic, locked = false)
+    }
+    TranslateStore.record("names extraction manual series=$mangaId names=${names.size}")
+    return "اتضاف ${names.size} اسم"
 }

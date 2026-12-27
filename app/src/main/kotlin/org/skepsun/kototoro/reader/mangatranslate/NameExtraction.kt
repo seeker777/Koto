@@ -91,6 +91,9 @@ object NameExtraction {
             out[name] = arabic
             if (out.size >= MAX_NAMES) break
         }
+        // r86: what the model offered and what survived the filter, so a series that
+        // stays empty can be read back instead of guessed at.
+        TranslateStore.record("names offered=${array.length()} kept=${out.size}")
         return out
     }
 }

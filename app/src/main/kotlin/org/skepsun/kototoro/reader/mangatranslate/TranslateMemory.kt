@@ -874,21 +874,100 @@ class TranslateSession(
             }
         }
 
+        private const val MAX_NAME_ATTEMPTS = 3
+        private const val NAME_SAMPLE_LINES = 60
+
+        // r86: a counter, not a flag. The v2 key also leaves the boolean an older build
+        // wrote alone, so a series that build locked can be tried again.
         private fun extractKey(mangaId: Long, sourceLanguage: String) =
+            "name_extract_v2_${mangaId}_$sourceLanguage"
+
+        private fun legacyExtractKey(mangaId: Long, sourceLanguage: String) =
             "name_extract_${mangaId}_$sourceLanguage"
 
-        fun extractionAttempted(context: Context, mangaId: Long, sourceLanguage: String): Boolean =
-            TranslateSettings.init(context).getBoolean(extractKey(mangaId, sourceLanguage), false)
+        /** How many extraction calls this series has spent already. */
+        fun extractionAttempts(context: Context, mangaId: Long, sourceLanguage: String): Int =
+            TranslateSettings.init(context).getInt(extractKey(mangaId, sourceLanguage), 0)
 
-        fun markExtractionAttempted(context: Context, mangaId: Long, sourceLanguage: String) {
+        fun extractionExhausted(context: Context, mangaId: Long, sourceLanguage: String): Boolean =
+            extractionAttempts(context, mangaId, sourceLanguage) >= MAX_NAME_ATTEMPTS
+
+        /**
+         * Counted after the call, never before it: a failed or empty answer costs one
+         * attempt instead of locking the series for ever.
+         */
+        fun markExtractionAttempt(context: Context, mangaId: Long, sourceLanguage: String) {
+            val next = extractionAttempts(context, mangaId, sourceLanguage) + 1
             TranslateSettings.init(context).edit()
-                .putBoolean(extractKey(mangaId, sourceLanguage), true).apply()
+                .putInt(extractKey(mangaId, sourceLanguage), next).apply()
         }
 
         fun clearExtractionAttempt(context: Context, mangaId: Long, sourceLanguage: String) {
             TranslateSettings.init(context).edit()
-                .remove(extractKey(mangaId, sourceLanguage)).apply()
+                .remove(extractKey(mangaId, sourceLanguage))
+                .remove(legacyExtractKey(mangaId, sourceLanguage)).apply()
         }
+
+        /**
+         * The last lines this series translated, kept so the name list can be rebuilt
+         * without waiting for a new page: the pages he already read are the ones that
+         * carry the cast.
+         */
+        private fun sampleKey(mangaId: Long, sourceLanguage: String) =
+            "name_sample_${mangaId}_$sourceLanguage"
+
+        fun rememberNameSample(
+            context: Context,
+            mangaId: Long,
+            sourceLanguage: String,
+            texts: List<String>,
+        ) {
+            val clean = texts.map { it.trim() }.filter { it.isNotEmpty() }
+            if (clean.isEmpty()) return
+            val prefs = TranslateSettings.init(context)
+            val merged = ArrayList<String>()
+            runCatching {
+                val old = org.json.JSONArray(prefs.getString(sampleKey(mangaId, sourceLanguage), "[]"))
+                for (index in 0 until old.length()) {
+                    val line = old.optString(index).trim()
+                    if (line.isNotEmpty()) merged.add(line)
+                }
+            }
+            merged.addAll(clean)
+            val kept = if (merged.size > NAME_SAMPLE_LINES) {
+                merged.subList(merged.size - NAME_SAMPLE_LINES, merged.size)
+            } else {
+                merged
+            }
+            prefs.edit()
+                .putString(sampleKey(mangaId, sourceLanguage), org.json.JSONArray(kept).toString())
+                .apply()
+        }
+
+        fun nameSample(context: Context, mangaId: Long, sourceLanguage: String): List<String> =
+            runCatching {
+                val array = org.json.JSONArray(
+                    TranslateSettings.init(context)
+                        .getString(sampleKey(mangaId, sourceLanguage), "[]"),
+                )
+                (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }
+            }.getOrElse { emptyList() }
+
+        /** The same AI config the runner builds, so a screen can ask the model too. */
+        fun aiConfig(context: Context): AiConfig? {
+            if (TranslateSettings.engine(context) == TranslateEngine.FAST) return null
+            val key = TranslateSettings.aiKey(context)
+            if (key.isBlank()) return null
+            return AiConfig(
+                provider = TranslateSettings.aiProvider(context),
+                model = TranslateSettings.aiModel(context),
+                endpoint = TranslateSettings.aiEndpoint(context),
+                apiKey = key,
+            )
+        }
+
+        /** The cache tag an AI page is stored under, shared by the runner and the screens. */
+        fun aiTag(config: AiConfig): String = "ai8:${config.provider.name.lowercase()}:${config.model}"
 
         val NAME_SHAPE = Regex("[a-z][a-z'-]{2,23}")
         /** A Korean name: two to four syllables, which is what a name looks like. */

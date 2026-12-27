@@ -143,23 +143,13 @@ object TranslateRunner {
 
     fun isEnabled(context: Context): Boolean = TranslateSettings.isEnabled(context)
 
-    private fun aiConfig(context: Context): AiConfig? {
-        if (TranslateSettings.engine(context) == TranslateEngine.FAST) return null
-        val key = TranslateSettings.aiKey(context)
-        if (key.isBlank()) return null
-        return AiConfig(
-            provider = TranslateSettings.aiProvider(context),
-            model = TranslateSettings.aiModel(context),
-            endpoint = TranslateSettings.aiEndpoint(context),
-            apiKey = key,
-        )
-    }
+    private fun aiConfig(context: Context): AiConfig? = TranslateSession.aiConfig(context)
 
     // ai5: r49 preserves leading names, transliterates SFX and cleans stray
     // fragments, so a cached AI page retranslates once on revisit. Fast/
     // pinned/CBZ keys stay (chapter packing keys on the fast tag); garbled
     // loose fast pages are caught in hydrate via isStale.
-    private fun aiTag(config: AiConfig): String = "ai8:${config.provider.name.lowercase()}:${config.model}"
+    private fun aiTag(config: AiConfig): String = TranslateSession.aiTag(config)
 
     /**
      * r82: in AI mode the free engine never runs. Not as a first pass before the
@@ -177,23 +167,29 @@ object TranslateRunner {
      * Google's name spellings are not propagated. No extra request: this reads the disk cache.
      */
     /**
-     * r84: one name list per series. It runs only when the series has no names
-     * yet, only once, only with a key configured, and only from a page the AI
-     * has just translated, so a Korean series builds its glossary from the
-     * pages he actually reads.
+     * r86: one name list per series, built from the pages the AI actually translated.
+     * It runs while the series has no names, with a key configured, and at most
+     * three times: a failed or empty call is counted after the answer, so it can
+     * never lock the series the way the single flag used to.
      */
     private suspend fun maybeExtractNames(context: Context, texts: List<String>) {
         if (texts.isEmpty()) return
         val mangaId = TranslateSettings.currentMangaId(context)
         if (mangaId == 0L) return
         val language = TranslateSettings.sourceLanguage(context)
+        // Kept before every early return: the screen's button extracts from this
+        // even when the automatic path is done with the series.
+        TranslateSession.rememberNameSample(context, mangaId, language, texts)
         if (TranslateSession.rememberedNames(context, mangaId, language).isNotEmpty()) return
-        if (TranslateSession.extractionAttempted(context, mangaId, language)) return
+        if (TranslateSession.extractionExhausted(context, mangaId, language)) return
         val config = aiConfig(context) ?: return
-        TranslateSession.markExtractionAttempted(context, mangaId, language)
         val names = NameExtraction.extract(ai, config, texts)
         if (names.isEmpty()) {
-            TranslateStore.record("names extraction empty series=$mangaId")
+            TranslateSession.markExtractionAttempt(context, mangaId, language)
+            TranslateStore.record(
+                "names extraction empty series=$mangaId attempt=" +
+                    TranslateSession.extractionAttempts(context, mangaId, language),
+            )
             return
         }
         for ((name, arabic) in names) {
