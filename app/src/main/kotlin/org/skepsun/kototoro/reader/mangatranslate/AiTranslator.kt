@@ -50,15 +50,18 @@ class AiTranslator {
         title: String? = null,
         glossary: Map<String, String> = emptyMap(),
         lineContext: List<List<String>> = emptyList(),
+        positions: List<String> = emptyList(),
     ): List<String> = withContext(Dispatchers.IO) {
         if (texts.isEmpty()) return@withContext emptyList()
         if (config.apiKey.isBlank()) throw IllegalStateException("no api key")
         // The same line twice in one prompt is what makes a model echo it back: ask once, map back.
         val unique = LinkedHashSet(texts).toList()
         val contextByText = HashMap<String, List<String>>()
+        val positionByText = HashMap<String, String>()
         texts.forEachIndexed { index, text ->
             if (text !in contextByText) {
                 contextByText[text] = lineContext.getOrNull(index).orEmpty()
+                positionByText[text] = positions.getOrNull(index).orEmpty()
             }
         }
         val prompt = buildPrompt(
@@ -67,6 +70,7 @@ class AiTranslator {
             title,
             glossary,
             unique.map { contextByText[it].orEmpty() },
+            unique.map { positionByText[it].orEmpty() },
         )
         val raw = when (config.provider) {
             AiProvider.GEMINI -> callGemini(config, prompt)
@@ -87,9 +91,12 @@ class AiTranslator {
         title: String?,
         glossary: Map<String, String> = emptyMap(),
         lineContext: List<List<String>> = emptyList(),
+        positions: List<String> = emptyList(),
     ): String {
         val body = texts.mapIndexed { index, text ->
-            val head = "${index + 1}. ${JSONObject.quote(text.trim())}"
+            val place = positions.getOrNull(index).orEmpty().trim()
+            val label = if (place.isEmpty()) "" else "[$place] "
+            val head = "${index + 1}. " + label + JSONObject.quote(text.trim())
             // A reviewed bubble arrives without its page: its neighbours are
             // what say who is speaking and what a pronoun points at.
             val neighbours = lineContext.getOrNull(index).orEmpty()
@@ -150,6 +157,9 @@ class AiTranslator {
             "own fragment, in place. Do not merge or split bubbles, move words between " +
             "them, or add speaker names, notes, brackets or quotation marks.\n" +
             "- Short replies (Yes, No, What?, Hmm) must fit the exchange they answer.\n" +
+            "- The bracketed word before a line is where that bubble sits on the page " +
+            "(top-right, centre, bottom-left). Use it only to follow the order of the " +
+            "exchange; never translate it and never output it.\n" +
             "- Arabic script only, except numbers and symbols. No line breaks inside an " +
             "item. Never return an empty item.\n" +
             "Answer with a JSON array only: exactly ${texts.size} objects, one per line, " +

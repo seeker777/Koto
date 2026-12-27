@@ -1412,6 +1412,7 @@ object TranslateRunner {
                             previousContext(context, page, config, overlay),
                             ReaderPageListHolder.mangaTitle,
                             glossary = session.glossaryFor(blocks.map { it.original }),
+                            positions = blocks.map { MangaReadingOrder.positionHint(it) },
                         ).also {
                             translateMs += System.currentTimeMillis() - translateStarted
                         }

@@ -35,6 +35,92 @@ data class TranslateBlock(
  * their line measurements share the space: vertical tests only ever compare
  * vertical quantities, horizontal tests only horizontal ones.
  */
+/**
+ * r83: the order a page is read in, not the order it is scanned in. Manga and
+ * webtoons read right to left, top to bottom inside a column. Sorting by
+ * top-then-left handed the engine the right column last on every two-column
+ * page, and the prompt asks it to follow the order to work out who speaks.
+ */
+object MangaReadingOrder {
+
+    /** A block wider than this share of the page is a separator, not a column member. */
+    private const val SPANNING_WIDTH = 0.60f
+
+    fun order(blocks: List<TranslateBlock>): List<TranslateBlock> {
+        if (blocks.size <= 1) return blocks
+        val out = ArrayList<TranslateBlock>(blocks.size)
+        band(blocks.sortedWith(compareBy({ it.top }, { it.left })), out)
+        return out
+    }
+
+    /** Everything above a full-width block is read before it, everything below after it. */
+    private fun band(items: List<TranslateBlock>, out: MutableList<TranslateBlock>) {
+        if (items.isEmpty()) return
+        if (items.size == 1) {
+            out.add(items[0])
+            return
+        }
+        val spanning = items.filter { it.width >= SPANNING_WIDTH }.minByOrNull { it.top }
+        if (spanning == null) {
+            columns(items, out)
+            return
+        }
+        val others = items.filter { it !== spanning }
+        val above = others.filter { it.bottom <= spanning.top + 0.01f }
+        val below = others.filter { it.top >= spanning.bottom - 0.01f }
+        val rest = others.filter { it.bottom > spanning.top + 0.01f && it.top < spanning.bottom - 0.01f }
+        band(above, out)
+        out.add(spanning)
+        if (rest.isNotEmpty()) columns(rest, out)
+        band(below, out)
+    }
+
+    private fun columns(items: List<TranslateBlock>, out: MutableList<TranslateBlock>) {
+        val columns = ArrayList<MutableList<TranslateBlock>>()
+        for (block in items.sortedWith(compareBy({ it.left }, { it.top }))) {
+            val home = columns.firstOrNull { column -> column.any { sharesColumn(it, block) } }
+            if (home != null) home.add(block) else columns.add(mutableListOf(block))
+        }
+        // Right to left: the rightmost column is the one read first.
+        columns.sortByDescending { column -> column.maxOf { it.right } }
+        for (column in columns) {
+            out.addAll(column.sortedWith(compareBy({ it.top }, { it.left })))
+        }
+    }
+
+    /** One column: the two boxes sit over each other, not side by side. */
+    private fun sharesColumn(a: TranslateBlock, b: TranslateBlock): Boolean {
+        val overlap = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val narrower = minOf(a.right - a.left, b.right - b.left)
+        return narrower > 0f && overlap >= narrower * 0.5f
+    }
+
+    /**
+     * Where the bubble sits on the page, for the engine's reading-order hint:
+     * top-right, bottom-left, centre. Never part of the text.
+     */
+    fun positionHint(block: TranslateBlock): String {
+        val x = (block.left + block.right) / 2f
+        val y = (block.top + block.bottom) / 2f
+        val across = when {
+            x < 0.34f -> "left"
+            x > 0.66f -> "right"
+            else -> "centre"
+        }
+        val down = when {
+            y < 0.34f -> "top"
+            y > 0.66f -> "bottom"
+            else -> "middle"
+        }
+        return when {
+            across == "centre" && down == "middle" -> "centre"
+            across == "centre" -> down
+            down == "middle" -> across
+            else -> "$down-$across"
+        }
+    }
+}
+
 object BubbleGrouping {
 
     class Box(

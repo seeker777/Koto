@@ -127,7 +127,7 @@ internal object TranslateTextCleanup {
             "r69 ocr $label won: blocks ${first.size}->${second.size} " +
                 "orphans kept=${orphans.size}",
         )
-        return (second + orphans).sortedWith(compareBy({ it.top }, { it.left }))
+        return MangaReadingOrder.order(second + orphans)
     }
 
     /**
@@ -1284,7 +1284,7 @@ internal object TranslateTextCleanup {
             }
             if (!duplicate) kept.add(block)
         }
-        return kept.sortedWith(compareBy({ it.top }, { it.left }))
+        return MangaReadingOrder.order(kept)
     }
 
     /** Intersection as a share of the smaller box. */

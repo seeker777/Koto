@@ -130,7 +130,7 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
      */
     fun groupBubbles(blocks: List<TranslateBlock>): List<TranslateBlock> {
         if (blocks.size <= 1) return blocks
-        val ordered = blocks.sortedWith(compareBy({ it.top }, { it.left }))
+        val ordered = MangaReadingOrder.order(blocks)
         val groups = BubbleGrouping.group(ordered) { block ->
             BubbleGrouping.Box(
                 block.left, block.top, block.right, block.bottom,
@@ -432,8 +432,8 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             if (!duplicate) kept.add(block)
         }
         // Reading order, not size order: the AI prompt (and everything downstream) sees the
-        // bubbles in the sequence they are spoken.
-        return kept.sortedWith(compareBy({ it.top }, { it.left }))
+        // bubbles in the sequence they are spoken, right to left on a two-column page.
+        return MangaReadingOrder.order(kept)
     }
 
     private fun sameText(a: String, b: String): Boolean {
