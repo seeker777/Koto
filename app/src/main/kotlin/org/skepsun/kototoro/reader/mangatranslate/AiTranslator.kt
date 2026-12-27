@@ -32,15 +32,6 @@ data class AiConfig(
  */
 class AiTranslator {
 
-    private companion object {
-        const val TRANSLATION_SYSTEM =
-            "You translate manga dialogue into Arabic. Answer with a JSON array of " +
-                "{\"i\":number,\"t\":string} objects only."
-        const val FREE_FORM_SYSTEM =
-            "Follow the user's instructions exactly. Answer with JSON only, in the shape " +
-                "the instructions ask for."
-    }
-
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -433,5 +424,14 @@ class AiTranslator {
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
         val NUMBERED_LINE = Regex("""^(\d{1,3})\s*[.)\-:]\s+(.*)$""")
+
+        // r87: the line translation always answers {"i","t"}; a caller that needs any
+        // other shape (the name list) goes through complete() and these two.
+        const val TRANSLATION_SYSTEM =
+            "You translate manga dialogue into Arabic. Answer with a JSON array of " +
+                "{\"i\":number,\"t\":string} objects only."
+        const val FREE_FORM_SYSTEM =
+            "Follow the user's instructions exactly. Answer with JSON only, in the shape " +
+                "the instructions ask for."
     }
 }
