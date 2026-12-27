@@ -79,10 +79,17 @@ private fun NamesScreen(activity: ComponentActivity) {
                     }
                 } else {
                     item {
-                        SettingsInfoPreference(
-                            title = "أسماء محفوظة: ${entries.size}",
-                            summary = "بتتدخل في ترجمة الـAI تلقائيًا. الاسم اللي تكتبه بإيدك مش بيتغيرش.",
-                        )
+                        if (entries.isEmpty()) {
+                            SettingsInfoPreference(
+                                title = "لسه مفيش أسماء",
+                                summary = "أول صفحة جديدة تترجمها بالـAI في السلسلة دي بتجيب الأسماء لوحدها.",
+                            )
+                        } else {
+                            SettingsInfoPreference(
+                                title = "أسماء محفوظة: ${entries.size}",
+                                summary = "بتتدخل في ترجمة الـAI تلقائيًا. الاسم اللي تكتبه بإيدك مش بيتغيرش.",
+                            )
+                        }
                     }
                     item {
                         SettingsActionPreference(
