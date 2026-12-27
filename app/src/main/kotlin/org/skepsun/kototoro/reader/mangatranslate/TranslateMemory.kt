@@ -750,7 +750,9 @@ class TranslateSession(
         }
     }
 
-    private companion object {
+    // r84: the name dictionary is reachable from the editor screen and from
+    // the extractor, so the companion is no longer private.
+    companion object {
         const val MAX_NAMES = 300
 
         /** Doubtful bubbles one chapter may review, worst first. */
@@ -896,7 +898,7 @@ class TranslateSession(
         fun isName(name: String): Boolean =
             NAME_SHAPE.matches(name) || HANGUL_NAME.matches(name)
         val MEMORY_LOCK = Any()
-        val MEMORY_CACHE = HashMap<String, MutableMap<String, Entry>>()
+        private val MEMORY_CACHE = HashMap<String, MutableMap<String, Entry>>()
         val AI = AiTranslator()
         val CLIENT: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
