@@ -10,6 +10,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -41,6 +42,12 @@ class AiTranslator {
     /** Set when the chosen model rejects a response schema; plain JSON from then on. */
     @Volatile
     private var schemaRejected = false
+
+    /**
+     * r88: one pace for every call this process makes, so the key is asked at the rate
+     * it allows instead of being refused. Shared across pages by being held here.
+     */
+    private val limiter = aiPace
 
     /** Returns one translation per input, in the same order. Throws on a failure the caller can report. */
     suspend fun translate(
@@ -277,6 +284,10 @@ class AiTranslator {
         while (attempt <= retries) {
             currentCoroutineContext().ensureActive()
             attempt++
+            // r88: take a slot before the call, so a page waits its turn in the queue
+            // instead of the endpoint refusing it. The wait is cancellable with the page.
+            val slotWait = limiter.reserve(System.currentTimeMillis())
+            if (slotWait > 0) delay(slotWait)
             try {
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
@@ -284,9 +295,16 @@ class AiTranslator {
                     if (response.code == 429 || response.code == 503) {
                         lastError = IllegalStateException("rate limited (${response.code})")
                         if (attempt <= retries) {
-                            val wait = response.header("Retry-After")?.toLongOrNull()?.times(1000)
-                                ?: (1500L * attempt)
-                            delay(wait.coerceIn(0L, 8000L))
+                            // r88: the endpoint says how long to wait; wait that, and hold
+                            // the whole queue back with it, instead of a fixed timer that
+                            // comes back too early and is refused again.
+                            val wait = (retryAfterMs(response, body) ?: (1500L * attempt))
+                                .coerceIn(0L, AI_MAX_WAIT_MS)
+                            limiter.holdUntil(System.currentTimeMillis(), wait)
+                            TranslateStore.record(
+                                "ai rate limited (${response.code}) page call, waiting ${wait}ms",
+                            )
+                            delay(wait)
                         }
                         continue
                     }
@@ -312,6 +330,15 @@ class AiTranslator {
             }
         }
         throw lastError ?: IllegalStateException("translation failed")
+    }
+
+    /** How long the endpoint asked us to wait: its header, or the delay it puts in the body. */
+    private fun retryAfterMs(response: Response, body: String): Long? {
+        response.header("Retry-After")?.trim()?.toLongOrNull()?.let { return it * 1000L }
+        RETRY_DELAY.find(body)?.let { match ->
+            return match.groupValues[1].toLongOrNull()?.times(1000L)
+        }
+        return null
     }
 
     private fun parse(raw: String, expected: Int, originals: List<String>): List<String> {
@@ -424,6 +451,12 @@ class AiTranslator {
     private companion object {
         val JSON = "application/json; charset=utf-8".toMediaType()
         val NUMBERED_LINE = Regex("""^(\d{1,3})\s*[.)\-:]\s+(.*)$""")
+
+        /** The longest one wait may be: past this the page is better off left for later. */
+        const val AI_MAX_WAIT_MS = 60_000L
+
+        /** The delay Gemini puts in a 429 body when there is no Retry-After header. */
+        val RETRY_DELAY = Regex("\"retryDelay\"\\s*:\\s*\"(\\d+)s\"")
 
         // r87: the line translation always answers {"i","t"}; a caller that needs any
         // other shape (the name list) goes through complete() and these two.

@@ -81,6 +81,27 @@ object TranslateRunner {
     @Volatile
     private var aiPausedUntil: Long = 0L
 
+    /**
+     * r88: the endpoint refused a call, so the next ones wait instead of failing one by
+     * one. The reader is told once, so a wait on the quota does not read as a freeze.
+     */
+    private fun pauseAi(context: Context) {
+        val now = System.currentTimeMillis()
+        val alreadyPaused = now < aiPausedUntil
+        aiPausedUntil = now + AI_PAUSE_MS
+        if (alreadyPaused) return
+        TranslateStore.record("ai paused on quota for ${AI_PAUSE_MS / 1000}s")
+        TranslateNotice.show(context, "الترجمة الذكية مستنية كوتا المفتاح لحظة…")
+    }
+
+    /**
+     * r88: a run that came back without publishing leaves the page Idle, not Loading.
+     * A page left Loading is a page every later request drops for the rest of the session.
+     */
+    private fun settle(state: MutableStateFlow<TranslateState>) {
+        if (state.value is TranslateState.Loading) state.value = TranslateState.Idle
+    }
+
     /** Remembered from the reader pipeline, so a whole chapter can be translated without a view. */
     @Volatile
     private var loader: PageLoader? = null
@@ -648,9 +669,7 @@ object TranslateRunner {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            if (e.message?.contains("429") == true) {
-                aiPausedUntil = System.currentTimeMillis() + AI_PAUSE_MS
-            }
+            if (e.message?.contains("429") == true) pauseAi(context)
             TranslateStore.timing(
                 "r81 crossing ai failed, split kept: " +
                     (e.message ?: e::class.java.simpleName),
@@ -1239,6 +1258,7 @@ object TranslateRunner {
                 state.value = TranslateState.Idle
                 TranslateStore.record("page timeout page=${page.id}")
             } finally {
+                settle(state)
                 // The page has landed: its cut boundaries are checked beside it,
                 // off this call, the way a chapter run checks them.
                 if (state.value is TranslateState.Done || state.value is TranslateState.Skipped) {
@@ -1424,6 +1444,7 @@ object TranslateRunner {
                     if (System.currentTimeMillis() < aiPausedUntil) {
                         TranslateStore.record("ai skipped page=${page.id} rate limited")
                         if (mode == TranslateEngine.AI) throw IllegalStateException("ai rate limited")
+                        settle(state)
                         return@withPermit
                     }
                     val translated = try {
@@ -1440,9 +1461,7 @@ object TranslateRunner {
                         }
                     } catch (e: Throwable) {
                         TranslateStore.record("ai failed page=${page.id}: ${e.message}")
-                        if (e.message?.contains("429") == true) {
-                            aiPausedUntil = System.currentTimeMillis() + AI_PAUSE_MS
-                        }
+                        if (e.message?.contains("429") == true) pauseAi(context)
                         if (mode == TranslateEngine.AI) throw e
                         return@withPermit
                     }
@@ -1459,7 +1478,13 @@ object TranslateRunner {
                         )
                         if (merged.isBlank()) null else block.copy(translated = merged)
                     }
-                    if (aiBlocks.isEmpty()) return@withPermit
+                    if (aiBlocks.isEmpty()) {
+                        // r88: nothing to draw is a page left for later, never a page
+                        // locked in Loading where no request can reach it again.
+                        TranslateStore.record("ai answered nothing page=${page.id}")
+                        settle(state)
+                        return@withPermit
+                    }
                     val aiRenderStarted = System.currentTimeMillis()
                     publish(
                         context,
@@ -1666,6 +1691,7 @@ object TranslateRunner {
             }
             if (state.value is TranslateState.Done) return PageOutcome.DONE
             if (state.value is TranslateState.Skipped) return PageOutcome.SKIPPED
+            settle(state)
             error?.let {
                 TranslateStore.record(
                     "page retry page=${page.id} attempt=${attempt + 1}: ${it.message ?: it::class.java.simpleName}",
@@ -2132,8 +2158,12 @@ object TranslateRunner {
     private const val HOST_FREE_SHARE = 0.90f
     private const val AI_PAUSE_MS = 60_000L
 
-    /** A page that has not finished by then is a page that will not finish: give up and move on. */
-    private const val PAGE_TIMEOUT_MS = 90_000L
+    /**
+     * A page that has not finished by then is a page that will not finish: give up and move
+     * on. r88: it has to cover the queue wait as well as the call, so it is longer than one
+     * call's own ceiling (90s) with room for the slot before it.
+     */
+    private const val PAGE_TIMEOUT_MS = 180_000L
 
     /** How long the ring stays on the row at least, so a fast run still reads as a run. */
     private const val MIN_VISIBLE_MS = 500L
