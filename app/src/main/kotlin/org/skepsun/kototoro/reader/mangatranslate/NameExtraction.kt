@@ -33,7 +33,13 @@ object NameExtraction {
             TranslateStore.record("names extraction failed: ${e.message ?: e::class.java.simpleName}")
             return emptyMap()
         }
-        return parse(raw, sample.joinToString(" "))
+        val parsed = parse(raw, sample.joinToString(" "))
+        if (parsed.isEmpty()) {
+            // r87: what the model actually answered, so a shape we cannot read is seen
+            // in the trail instead of guessed at next time.
+            TranslateStore.record("names raw=" + raw.replace('\n', ' ').take(200))
+        }
+        return parsed
     }
 
     private fun prompt(lines: List<String>): String = buildString {

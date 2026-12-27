@@ -32,6 +32,15 @@ data class AiConfig(
  */
 class AiTranslator {
 
+    private companion object {
+        const val TRANSLATION_SYSTEM =
+            "You translate manga dialogue into Arabic. Answer with a JSON array of " +
+                "{\"i\":number,\"t\":string} objects only."
+        const val FREE_FORM_SYSTEM =
+            "Follow the user's instructions exactly. Answer with JSON only, in the shape " +
+                "the instructions ask for."
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -85,12 +94,21 @@ class AiTranslator {
     suspend fun translateOne(config: AiConfig, text: String): String =
         translate(config, listOf(text)).firstOrNull().orEmpty()
 
-    /** One raw answer to one prompt, for work that is not a line translation. */
+    /**
+     * One raw answer to one prompt, for work that is not a line translation.
+     *
+     * r87: this path carries no translation schema and no translation system message.
+     * The translation call forces every answer into [{"i":number,"t":string}] (Gemini
+     * through responseJsonSchema, OpenAI through the system message), so a caller that
+     * asks for any other shape - the name list, which answers [{"n":..,"a":..}] - was
+     * answered in the translation shape and could never parse. The prompt alone owns
+     * the answer here.
+     */
     suspend fun complete(config: AiConfig, prompt: String): String = withContext(Dispatchers.IO) {
         if (config.apiKey.isBlank()) throw IllegalStateException("no api key")
         when (config.provider) {
-            AiProvider.GEMINI -> callGemini(config, prompt)
-            AiProvider.OPENAI -> callOpenAi(config, prompt)
+            AiProvider.GEMINI -> geminiText(config, prompt, withSchema = false)
+            AiProvider.OPENAI -> callOpenAi(config, prompt, system = FREE_FORM_SYSTEM)
         }
     }
 
@@ -235,14 +253,18 @@ class AiTranslator {
         }
     }
 
-    private suspend fun callOpenAi(config: AiConfig, prompt: String): String {
+    private suspend fun callOpenAi(
+        config: AiConfig,
+        prompt: String,
+        system: String = TRANSLATION_SYSTEM,
+    ): String {
         val body = JSONObject()
             .put("model", config.model)
             .put("temperature", 0.2)
             .put(
                 "messages",
                 JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", "You translate manga dialogue into Arabic. Answer with a JSON array of {\"i\":number,\"t\":string} objects only."))
+                    .put(JSONObject().put("role", "system").put("content", system))
                     .put(JSONObject().put("role", "user").put("content", prompt)),
             )
             .toString()
