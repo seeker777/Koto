@@ -176,6 +176,32 @@ object TranslateRunner {
      * spellings of names to reuse. A fast-only previous page contributes its English only, so
      * Google's name spellings are not propagated. No extra request: this reads the disk cache.
      */
+    /**
+     * r84: one name list per series. It runs only when the series has no names
+     * yet, only once, only with a key configured, and only from a page the AI
+     * has just translated, so a Korean series builds its glossary from the
+     * pages he actually reads.
+     */
+    private suspend fun maybeExtractNames(context: Context, texts: List<String>) {
+        if (texts.isEmpty()) return
+        val mangaId = TranslateSettings.currentMangaId(context)
+        if (mangaId == 0L) return
+        val language = TranslateSettings.sourceLanguage(context)
+        if (TranslateSession.rememberedNames(context, mangaId, language).isNotEmpty()) return
+        if (TranslateSession.extractionAttempted(context, mangaId, language)) return
+        val config = aiConfig(context) ?: return
+        TranslateSession.markExtractionAttempted(context, mangaId, language)
+        val names = NameExtraction.extract(ai, config, texts)
+        if (names.isEmpty()) {
+            TranslateStore.record("names extraction empty series=$mangaId")
+            return
+        }
+        for ((name, arabic) in names) {
+            TranslateSession.rememberName(context, mangaId, language, name, arabic, locked = false)
+        }
+        TranslateStore.record("names extraction series=$mangaId names=${names.size}")
+    }
+
     private fun previousContext(
         context: Context,
         page: ContentPage,
@@ -1453,6 +1479,10 @@ object TranslateRunner {
                     )
                     renderMs += System.currentTimeMillis() - aiRenderStarted
                     TranslateStore.record("ai page=${page.id} model=${config.model} bubbles=${aiBlocks.size}")
+                    // r84: the first page of a series with no name list asks for one,
+                    // once, off this page's slot so it never holds the reader.
+                    val nameTexts = aiBlocks.map { it.original }
+                    scope.launch { maybeExtractNames(context, nameTexts) }
                 }
             }
         } catch (e: CancellationException) {

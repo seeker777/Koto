@@ -443,6 +443,9 @@ object TranslateQuality {
  * poison another. Names live in one small JSON file per title and source
  * language in the app's own folder, never in the folder he picked.
  */
+/** One remembered name, for the per-series editor. */
+data class RememberedName(val name: String, val arabic: String, val locked: Boolean)
+
 class TranslateSession(
     context: Context,
     private val mangaId: Long,
@@ -468,12 +471,16 @@ class TranslateSession(
         var seen: Int,
         var updated: Long,
         var lastPage: Long,
+        /** Typed in by the user: extraction and learning never change it. */
+        var locked: Boolean = false,
     )
 
     // ---- per-title name memory -------------------------------------------
 
+    // r84: the name memory used to be English-only, which is why a Korean
+    // series never had a glossary. One file per series and source language.
     private fun memoryKey(): String? =
-        if (mangaId == 0L || sourceLanguage != "en") null else "$mangaId|$sourceLanguage"
+        if (mangaId == 0L || sourceLanguage.isBlank()) null else "$mangaId|$sourceLanguage"
 
     private fun entries(): MutableMap<String, Entry>? {
         val key = memoryKey() ?: return null
@@ -482,53 +489,9 @@ class TranslateSession(
         }
     }
 
-    private fun memoryFile(): File =
-        File(File(appContext.filesDir, "translate_memory"), "${mangaId}_$sourceLanguage.json")
+    private fun loadEntries(): MutableMap<String, Entry> = load(appContext, mangaId, sourceLanguage)
 
-    private fun loadEntries(): MutableMap<String, Entry> {
-        val out = LinkedHashMap<String, Entry>()
-        val text = runCatching { memoryFile().readText() }.getOrNull() ?: return out
-        val names = runCatching { JSONObject(text).optJSONObject("names") }.getOrNull() ?: return out
-        for (name in names.keys()) {
-            val item = names.optJSONObject(name) ?: continue
-            val arabic = item.optString("ar").trim()
-            // A hand-edited or torn file must not teach the app anything odd.
-            if (!NAME_SHAPE.matches(name) || arabic.length !in 2..32 ||
-                arabic.none { it in '؀'..'ۿ' }
-            ) {
-                continue
-            }
-            out[name] = Entry(
-                arabic,
-                item.optInt("seen", 1).coerceIn(1, 999),
-                item.optLong("t", 0L),
-                item.optLong("p", 0L),
-            )
-            if (out.size >= MAX_NAMES) break
-        }
-        return out
-    }
-
-    private fun saveEntries(entries: Map<String, Entry>) {
-        runCatching {
-            val names = JSONObject()
-            for ((name, entry) in entries) {
-                names.put(
-                    name,
-                    JSONObject().put("ar", entry.arabic).put("seen", entry.seen)
-                        .put("t", entry.updated).put("p", entry.lastPage),
-                )
-            }
-            val file = memoryFile()
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(JSONObject().put("v", 1).put("names", names).toString())
-            if (!tmp.renameTo(file)) {
-                file.writeText(tmp.readText())
-                tmp.delete()
-            }
-        }
-    }
+    private fun saveEntries(entries: Map<String, Entry>) = save(appContext, mangaId, sourceLanguage, entries)
 
     /**
      * Names protected on at least two distinct pages of this title. One
@@ -546,10 +509,20 @@ class TranslateSession(
     fun glossaryFor(texts: List<String>): Map<String, String> {
         val known = knownNames()
         if (known.isEmpty()) return emptyMap()
-        val present = texts.flatMap { text ->
-            Regex("[A-Za-z][A-Za-z']*").findAll(text).map { it.value.lowercase().trim('\'') }.toList()
-        }.toSet()
-        return known.filterKeys { it in present }
+        val present = HashSet<String>()
+        for (text in texts) {
+            Regex("[A-Za-z][A-Za-z']*").findAll(text)
+                .forEach { present.add(it.value.lowercase().trim('\'')) }
+            // r84: a Hangul name has no case and no word boundary the Latin
+            // regex could see, so it is matched as a run of syllables.
+            HANGUL_RUN.findAll(text).forEach { present.add(it.value) }
+        }
+        // A two-syllable name sits inside a longer run ("서지안이"), so a
+        // Hangul name also counts when it appears anywhere in the page text.
+        val joined = texts.joinToString("\n")
+        return known.filterKeys { name ->
+            name in present || (HANGUL_NAME.matches(name) && joined.contains(name))
+        }
     }
 
     /**
@@ -562,11 +535,12 @@ class TranslateSession(
         synchronized(MEMORY_LOCK) {
             var changed = false
             for ((name, arabic) in names) {
-                if (!NAME_SHAPE.matches(name) || arabic.length !in 2..32 ||
+                if (!isName(name) || arabic.length !in 2..32 ||
                     arabic.none { it in '؀'..'ۿ' }
                 ) {
                     continue
                 }
+                if (entries[name]?.locked == true) continue
                 val entry = entries[name]
                 if (entry == null) {
                     entries[name] = Entry(arabic, 1, System.currentTimeMillis(), pageId)
@@ -786,7 +760,141 @@ class TranslateSession(
         const val REVIEW_TIMEOUT_MS = 40_000L
         const val IMMEDIATE_TIMEOUT_MS = 15_000L
 
+        fun fileFor(context: Context, mangaId: Long, sourceLanguage: String): File =
+            File(File(context.filesDir, "translate_memory"), "${mangaId}_$sourceLanguage.json")
+
+        private fun load(context: Context, mangaId: Long, sourceLanguage: String): MutableMap<String, Entry> {
+            val out = LinkedHashMap<String, Entry>()
+            val text = runCatching { fileFor(context, mangaId, sourceLanguage).readText() }.getOrNull()
+                ?: return out
+            val names = runCatching { JSONObject(text).optJSONObject("names") }.getOrNull() ?: return out
+            for (name in names.keys()) {
+                val item = names.optJSONObject(name) ?: continue
+                val arabic = item.optString("ar").trim()
+                if (!isName(name) || arabic.length !in 2..32 || arabic.none { it in '؀'..'ۿ' }) continue
+                out[name] = Entry(
+                    arabic,
+                    item.optInt("seen", 1).coerceIn(1, 999),
+                    item.optLong("t", 0L),
+                    item.optLong("p", 0L),
+                    item.optBoolean("locked", false),
+                )
+                if (out.size >= MAX_NAMES) break
+            }
+            return out
+        }
+
+        private fun save(context: Context, mangaId: Long, sourceLanguage: String, entries: Map<String, Entry>) {
+            runCatching {
+                val names = JSONObject()
+                for ((name, entry) in entries) {
+                    names.put(
+                        name,
+                        JSONObject().put("ar", entry.arabic).put("seen", entry.seen)
+                            .put("t", entry.updated).put("p", entry.lastPage)
+                            .put("locked", entry.locked),
+                    )
+                }
+                val file = fileFor(context, mangaId, sourceLanguage)
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeText(JSONObject().put("v", 1).put("names", names).toString())
+                if (!tmp.renameTo(file)) {
+                    file.writeText(tmp.readText())
+                    tmp.delete()
+                }
+            }
+        }
+
+        private fun entriesFor(context: Context, mangaId: Long, sourceLanguage: String): MutableMap<String, Entry>? {
+            if (mangaId == 0L || sourceLanguage.isBlank()) return null
+            val key = "$mangaId|$sourceLanguage"
+            synchronized(MEMORY_LOCK) {
+                return MEMORY_CACHE.getOrPut(key) { load(context, mangaId, sourceLanguage) }
+            }
+        }
+
+        /** The series dictionary, for the editor screen. */
+        fun rememberedNames(context: Context, mangaId: Long, sourceLanguage: String): List<RememberedName> {
+            val entries = entriesFor(context, mangaId, sourceLanguage) ?: return emptyList()
+            synchronized(MEMORY_LOCK) {
+                return entries.map { (name, entry) -> RememberedName(name, entry.arabic, entry.locked) }
+                    .sortedBy { it.name }
+            }
+        }
+
+        /**
+         * Stores a name. [locked] marks a name the user typed: nothing else
+         * ever changes it. Extraction-confirmed names arrive with seen=2 so
+         * the two-page rule still holds and they are used immediately.
+         */
+        fun rememberName(
+            context: Context,
+            mangaId: Long,
+            sourceLanguage: String,
+            name: String,
+            arabic: String,
+            locked: Boolean,
+        ) {
+            val clean = name.trim()
+            val translation = arabic.trim()
+            if (!isName(clean) || translation.length !in 2..32) return
+            if (translation.none { it in '؀'..'ۿ' }) return
+            val entries = entriesFor(context, mangaId, sourceLanguage) ?: return
+            synchronized(MEMORY_LOCK) {
+                val existing = entries[clean]
+                if (existing != null && existing.locked && !locked) return
+                entries[clean] = Entry(
+                    translation,
+                    existing?.seen?.coerceAtLeast(2) ?: 2,
+                    System.currentTimeMillis(),
+                    existing?.lastPage ?: 0L,
+                    locked || existing?.locked == true,
+                )
+                save(context, mangaId, sourceLanguage, entries)
+            }
+        }
+
+        fun forgetName(context: Context, mangaId: Long, sourceLanguage: String, name: String) {
+            val entries = entriesFor(context, mangaId, sourceLanguage) ?: return
+            synchronized(MEMORY_LOCK) {
+                entries.remove(name)
+                save(context, mangaId, sourceLanguage, entries)
+            }
+        }
+
+        /** Drops every name the app learned, keeping the ones the user typed. */
+        fun forgetLearned(context: Context, mangaId: Long, sourceLanguage: String) {
+            val entries = entriesFor(context, mangaId, sourceLanguage) ?: return
+            synchronized(MEMORY_LOCK) {
+                entries.entries.removeAll { !it.value.locked }
+                save(context, mangaId, sourceLanguage, entries)
+            }
+        }
+
+        private fun extractKey(mangaId: Long, sourceLanguage: String) =
+            "name_extract_${mangaId}_$sourceLanguage"
+
+        fun extractionAttempted(context: Context, mangaId: Long, sourceLanguage: String): Boolean =
+            TranslateSettings.init(context).getBoolean(extractKey(mangaId, sourceLanguage), false)
+
+        fun markExtractionAttempted(context: Context, mangaId: Long, sourceLanguage: String) {
+            TranslateSettings.init(context).edit()
+                .putBoolean(extractKey(mangaId, sourceLanguage), true).apply()
+        }
+
+        fun clearExtractionAttempt(context: Context, mangaId: Long, sourceLanguage: String) {
+            TranslateSettings.init(context).edit()
+                .remove(extractKey(mangaId, sourceLanguage)).apply()
+        }
+
         val NAME_SHAPE = Regex("[a-z][a-z'-]{2,23}")
+        /** A Korean name: two to four syllables, which is what a name looks like. */
+        val HANGUL_NAME = Regex("[가-힣]{2,4}")
+        val HANGUL_RUN = Regex("[가-힣]{2,4}")
+
+        fun isName(name: String): Boolean =
+            NAME_SHAPE.matches(name) || HANGUL_NAME.matches(name)
         val MEMORY_LOCK = Any()
         val MEMORY_CACHE = HashMap<String, MutableMap<String, Entry>>()
         val AI = AiTranslator()

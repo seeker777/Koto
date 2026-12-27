@@ -85,6 +85,15 @@ class AiTranslator {
     suspend fun translateOne(config: AiConfig, text: String): String =
         translate(config, listOf(text)).firstOrNull().orEmpty()
 
+    /** One raw answer to one prompt, for work that is not a line translation. */
+    suspend fun complete(config: AiConfig, prompt: String): String = withContext(Dispatchers.IO) {
+        if (config.apiKey.isBlank()) throw IllegalStateException("no api key")
+        when (config.provider) {
+            AiProvider.GEMINI -> callGemini(config, prompt)
+            AiProvider.OPENAI -> callOpenAi(config, prompt)
+        }
+    }
+
     private fun buildPrompt(
         texts: List<String>,
         context: List<Pair<String, String>>,

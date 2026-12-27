@@ -160,6 +160,9 @@
 			android:name="org.skepsun.kototoro.reader.mangatranslate.TranslateSettingsActivity"
 			android:exported="false" />
 		<activity
+			android:name="org.skepsun.kototoro.reader.mangatranslate.SeriesNamesActivity"
+			android:exported="false" />
+		<activity
 			android:name="org.skepsun.kototoro.reader.ui.ReaderActivity"
 			android:exported="true">
 			<intent-filter>

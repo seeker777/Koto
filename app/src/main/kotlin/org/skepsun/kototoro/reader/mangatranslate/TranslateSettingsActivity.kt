@@ -530,6 +530,21 @@ private fun TranslateSettingsScreen(activity: ComponentActivity) {
                 }
             }
         }
+        item(key = "names") {
+            SettingsPreferenceGroup(title = "قاموس الأسماء") {
+                item {
+                    SettingsActionPreference(
+                        title = "أسماء الشخصيات",
+                        summary = "لكل سلسلة لوحدها: اللي بيتعلمه تلقائي واللي تكتبه بإيدك",
+                        iconRes = R.drawable.ic_auto_fix,
+                    ) {
+                        activity.startActivity(
+                            android.content.Intent(activity, SeriesNamesActivity::class.java),
+                        )
+                    }
+                }
+            }
+        }
         if (chapter.isNotEmpty()) {
             item(key = "chapter") {
                 SettingsPreferenceGroup(title = "الفصل كله") {
