@@ -30,11 +30,6 @@ import kotlin.math.min
  */
 object TranslateRenderer {
 
-    /** r93: the plain white a bright bubble is painted, and how solid it is drawn. */
-    private const val WHITE_PATCH = 0xFFFFFFFF.toInt()
-    private const val PATCH_ALPHA = 242
-    private const val BRIGHT_LUMA = 220
-    private const val BRIGHT_SHARE = 0.62f
 
     /** What was painted, so the reader can report it from the device. */
     data class Report(
@@ -123,11 +118,7 @@ object TranslateRenderer {
             val pad = max(4f, min(group.rect.width(), group.rect.height()) * 0.06f)
             // The bubble's own colour, read from the untouched page before any patch is drawn:
             // a black bubble stays black instead of getting a white box pasted into it.
-            // r93: a bright region is a bubble or a caption panel, and it is painted plain
-            // white the way the build he liked did. Anything else keeps the sampled colour,
-            // so a black bubble stays black and the colour work is not lost.
-            val bright = isBrightRegion(source, group.patch)
-            val fillColor = if (bright) WHITE_PATCH else sampleBubbleColor(source, group.patch)
+            val fillColor = sampleBubbleColor(source, group.patch)
             val item = layoutBlock(
                 group.text, group.rect, pad, typeface, scale, fillColor, bold,
                 groups.filter { it !== group }.map { it.rect },
@@ -149,7 +140,6 @@ object TranslateRenderer {
                 val radius = min(patchRight - patchLeft, patchBottom - patchTop) * 0.18f
                 val feather = max(4f, item.pad * 0.9f)
                 background.color = item.fillColor
-                background.alpha = if (item.fillColor == WHITE_PATCH) PATCH_ALPHA else 255
                 background.maskFilter = BlurMaskFilter(feather, BlurMaskFilter.Blur.NORMAL)
                 canvas.drawRoundRect(patchLeft, patchTop, patchRight, patchBottom, radius, radius, background)
                 background.maskFilter = null
@@ -600,34 +590,6 @@ object TranslateRenderer {
             (dominant[3] / count).toInt(),
         )
     }.getOrDefault(Color.WHITE)
-
-    /**
-     * r93: whether a region is a light panel - a white bubble or a caption box - by the same
-     * test the build he liked used: a sample of the box, and at least 62% of it bright.
-     */
-    private fun isBrightRegion(source: Bitmap, rect: RectF): Boolean = runCatching {
-        val left = rect.left.toInt().coerceIn(0, source.width - 1)
-        val top = rect.top.toInt().coerceIn(0, source.height - 1)
-        val right = rect.right.toInt().coerceIn(left + 1, source.width)
-        val bottom = rect.bottom.toInt().coerceIn(top + 1, source.height)
-        val stepX = max(1, (right - left) / 10)
-        val stepY = max(1, (bottom - top) / 10)
-        var total = 0
-        var bright = 0
-        var y = top
-        while (y < bottom) {
-            var x = left
-            while (x < right) {
-                val pixel = source.getPixel(x, y)
-                val lum = (Color.red(pixel) * 299 + Color.green(pixel) * 587 + Color.blue(pixel) * 114) / 1000
-                total++
-                if (lum >= BRIGHT_LUMA) bright++
-                x += stepX
-            }
-            y += stepY
-        }
-        total > 0 && bright.toFloat() / total >= BRIGHT_SHARE
-    }.getOrDefault(false)
 
     /** Black or white text, whichever contrasts more with [fillColor]. */
     private fun textColorFor(fillColor: Int): Int {
