@@ -891,10 +891,12 @@ internal object TranslateTextCleanup {
                     lower in SFX -> SFX.getValue(lower)
                     lower in GLOSSARY -> GLOSSARY.getValue(lower)
                     fuzzyGlossary(lower) != null -> fuzzyGlossary(lower)!!
-                    // r92: a designation the source itself carries (SS, SSS, S-RANK, D)
-                    // is the author's lettering, not a garble the model invented. Without
-                    // this, "رتبة SS" lost its SS and came out as a bare "رتبة".
-                    lower in sourceWords -> token
+                    // r92/r94: a rank or tier designation the source itself carries
+                    // (S, SS, SSS, A, B, C, D, F, or a short code like A1) is the author's
+                    // lettering, not a garble the model invented. The rule used to keep ANY
+                    // Latin token found in the source, which let OCR garbage through
+                    // ("JKANK. kiont ne kballt"); only designations survive now.
+                    lower in sourceWords && isRankDesignation(token) -> token
                     isGarbledLatin(token) -> ""
                     else -> token
                 }
@@ -929,6 +931,22 @@ internal object TranslateTextCleanup {
             else -> out
         }
         return out.trim()
+    }
+
+    /**
+     * r94: a designation worth keeping in Latin: a tier letter (S, SS, SSS, A, B, C, D, F) or a
+     * short alphanumeric code, never a word. Everything longer than four characters, or made of
+     * letters alone that are not a tier, is OCR garble and is dropped as before.
+     */
+    private val RANK_TIERS = setOf("s", "ss", "sss", "a", "b", "c", "d", "f")
+
+    private fun isRankDesignation(token: String): Boolean {
+        val t = token.trim().trim('\'', '"', '.', ',', '!', '?', ':', ';', '(', ')', '\u2019')
+        if (t.isEmpty() || t.length > 4) return false
+        val lower = t.lowercase()
+        if (lower in RANK_TIERS) return true
+        if (t.any { it.isDigit() } && t.all { it.isLetterOrDigit() || it == '-' }) return true
+        return false
     }
 
     /** Egyptian colloquial -> MSA, whole words only, grammar-safe pairs. */

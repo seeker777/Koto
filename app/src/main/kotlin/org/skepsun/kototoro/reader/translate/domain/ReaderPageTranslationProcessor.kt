@@ -1367,8 +1367,11 @@ class ReaderPageTranslationProcessor @Inject constructor(
     }
 
     private fun resolveHorizontalMaxTextSize(width: Int, height: Int): Float {
+        // r94: the ceiling scales with the box, the way the old build's did. A fixed 24dp cap
+        // kept a big bubble's Arabic at the size of a small bubble's.
+        val cap = max(dp(MAX_RENDER_TEXT_SIZE_DP).toFloat(), width * 0.22f)
         return min(
-            dp(MAX_RENDER_TEXT_SIZE_DP).toFloat(),
+            cap,
             min(
                 height * 0.82f,
                 width * 0.82f,
@@ -1872,11 +1875,16 @@ class ReaderPageTranslationProcessor @Inject constructor(
         val safeHeight = max(1, height)
         val minTextSize = dp(MIN_RENDER_TEXT_SIZE_DP).toFloat()
         val maxTextSize = resolveHorizontalMaxTextSize(safeWidth, safeHeight)
-        var textSize = initialTextSize.coerceIn(minTextSize, maxTextSize)
+        // r94: start at the largest size the box allows and let the fit check below shrink it.
+        // Starting at the area estimate and only ever shrinking is what left the Arabic small
+        // inside a big bubble; the old build grew the text until the box stopped it.
+        var textSize = max(maxTextSize, initialTextSize).coerceAtLeast(minTextSize)
         var layout = buildTextLayout(text, safeWidth, textSize)
         var bounds = computeLayoutBounds(layout)
+        // Down in steps of six per cent rather than one pixel at a time: the largest size is
+        // now the starting point, so a straight decrement would build dozens of layouts per box.
         while ((layout.height > safeHeight || hasHorizontalClipOverflow(bounds, safeWidth)) && textSize > minTextSize) {
-            textSize = max(minTextSize, textSize - 1f)
+            textSize = max(minTextSize, textSize * 0.94f)
             layout = buildTextLayout(text, safeWidth, textSize)
             bounds = computeLayoutBounds(layout)
         }
