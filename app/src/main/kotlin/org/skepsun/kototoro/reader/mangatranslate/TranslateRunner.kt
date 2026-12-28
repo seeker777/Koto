@@ -2182,24 +2182,16 @@ object TranslateRunner {
         val targetLang = TranslateSettings.TARGET_LANGUAGE
         appSettings.readerTranslationSourceLanguage = sourceLang
         appSettings.readerTranslationTargetLanguage = targetLang
-        val own = preloaded == null
-        val source = preloaded?.takeIf { !it.isRecycled } ?: loadBitmap(context, loader, page) ?: return false
-        val tempFile = File(context.cacheDir, "koto-page-${page.id}.jpg")
-        try {
-            withContext(Dispatchers.IO) {
-                FileOutputStream(tempFile).use { out -> source.compress(Bitmap.CompressFormat.JPEG, 95, out) }
-            }
-        } catch (e: Throwable) {
-            TranslateStore.record("ported page=${page.id} could not stage the image: ${e.message}")
-            if (own) source.recycle()
+        // r94: no bitmap is decoded here. The page is handed to the processor as the file the
+        // loader already fetched, so a tall strip is not decoded once for us and again for it -
+        // three full-size copies of one page is what most likely killed the process.
+        preloaded?.let { if (!it.isRecycled) it.recycle() }
+        val sourceUri = runCatching { loader.loadPage(page, force = false) }.getOrNull()
+        if (sourceUri == null) {
+            TranslateStore.record("ported page=${page.id} could not load the page image")
             return false
         }
-        val sourceUri = Uri.fromFile(tempFile)
-        // r94: the ported path holds the detector session, the renderer's state and the
-        // translation bridge, none of which is safe for two pages at once. One page at a
-        // time, and the bitmap we staged is released before the processor decodes it again:
-        // a tall webtoon page held three full-size copies at once and the process was killed.
-        if (own && !source.isRecycled) source.recycle()
+        KotoPipelineTrace.stage(page.id, "start", "mode=$mode uri=${sourceUri.scheme}")
         var drawn = false
         try {
             if (mode != TranslateEngine.AI) {
@@ -2274,7 +2266,7 @@ object TranslateRunner {
             TranslateStore.record("ported page=${page.id} failed: ${e.message}")
         } finally {
             KotoTranslationBridge.translate = null
-            if (own && !source.isRecycled) source.recycle()
+            KotoPipelineTrace.stage(page.id, "end", "drawn=$drawn")
         }
         return drawn
     }

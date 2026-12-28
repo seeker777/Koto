@@ -13,6 +13,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.skepsun.kototoro.core.prefs.AppSettings
+import org.skepsun.kototoro.reader.mangatranslate.TranslateStore
 import org.skepsun.kototoro.core.util.ext.printStackTraceDebug
 import org.skepsun.kototoro.reader.translate.data.OnnxModelCategory
 import org.skepsun.kototoro.reader.translate.data.OnnxModelManager
@@ -281,6 +282,7 @@ class OnnxBubbleDetectorEngine @Inject constructor(
         return runtimeLock.withLock {
             val again = runtime
             if (again != null && again.modelId == modelId) {
+                TranslateStore.record("pipe onnx session reuse model=$modelId")
                 return@withLock RuntimeAttempt(
                     runtime = again,
                     backend = again.backend,
@@ -292,10 +294,15 @@ class OnnxBubbleDetectorEngine @Inject constructor(
                 )
             }
             runtime?.close()
+            TranslateStore.record("pipe onnx session close model=${runtime?.modelId}")
             runtime = null
             val modelDir = onnxModelManager.getModelDir(modelId)
             val attempt = createRuntimeWithFallback(modelId, modelDir)
             runtime = attempt.runtime
+            TranslateStore.record(
+                "pipe onnx session create model=$modelId ok=${attempt.runtime != null} " +
+                    "stage=${attempt.stage}",
+            )
             attempt
         }
     }

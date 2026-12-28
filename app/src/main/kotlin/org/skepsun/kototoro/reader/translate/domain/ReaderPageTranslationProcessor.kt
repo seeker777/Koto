@@ -376,7 +376,13 @@ class ReaderPageTranslationProcessor @Inject constructor(
             if (bitmap !== sourceBitmap) {
                 sourceBitmap.recycle()
             }
+            // r94: what this page costs in pixels, before anything else allocates.
+            TranslateStore.record(
+                "pipe page=$pageId bitmap=${bitmap.width}x${bitmap.height} " +
+                    "config=${bitmap.config} bytes=${bitmap.allocationByteCount / 1024}KB",
+            )
             val canvas = Canvas(bitmap)
+            TranslateStore.record("pipe page=$pageId ocr start")
             val ocrPipeline = ocrPipelineCoordinator.execute(
                 sourceUri = sourceUri,
                 sourceLang = sourceLang,
@@ -392,6 +398,10 @@ class ReaderPageTranslationProcessor @Inject constructor(
                 bitmap.recycle()
                 return sourceUri
             }
+            TranslateStore.record(
+                "pipe page=$pageId ocr done blocks=${ocrPipeline.pageTextBlocks.size} " +
+                    "fragments=${ocrPipeline.textFragments.size} fail=${ocrPipeline.failCode ?: "none"}",
+            )
             val bubbleInputs = buildBubbleInputsFromFragments(
                 fragments = ocrPipeline.textFragments,
                 sourceLang = sourceLang,
@@ -399,6 +409,7 @@ class ReaderPageTranslationProcessor @Inject constructor(
             )
             bubbleCount = bubbleInputs.size
             val translateStartMs = SystemClock.elapsedRealtime()
+            TranslateStore.record("pipe page=$pageId translate start bubbles=${bubbleInputs.size}")
             val translatedMap = translateBlocksCached(
                 texts = bubbleInputs.map { it.sourceText },
                 sourceLang = sourceLang,
@@ -406,6 +417,7 @@ class ReaderPageTranslationProcessor @Inject constructor(
             )
             translateDurationMs = SystemClock.elapsedRealtime() - translateStartMs
             val renderStartMs = SystemClock.elapsedRealtime()
+            TranslateStore.record("pipe page=$pageId translate done answers=${translatedMap.size}")
             val renderPreparation = bubbleRenderCoordinator.prepareBubbles(
                 bubbleInputs = bubbleInputs,
                 translatedMap = translatedMap,
@@ -427,6 +439,7 @@ class ReaderPageTranslationProcessor @Inject constructor(
                     drawBubbleDebugOverlay(canvas, bubble)
                 }
             }
+            TranslateStore.record("pipe page=$pageId render done bubbles=${preparedBubbles.size}")
             log { "render done translatedBubbles=${preparedBubbles.size}" }
             renderedBubbleCount = preparedBubbles.size
             if (preparedBubbles.isEmpty()) {

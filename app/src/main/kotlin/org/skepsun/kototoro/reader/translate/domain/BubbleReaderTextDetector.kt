@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import org.skepsun.kototoro.core.image.BitmapDecoderCompat
 import org.skepsun.kototoro.core.prefs.AppSettings
+import org.skepsun.kototoro.reader.mangatranslate.TranslateStore
 import org.skepsun.kototoro.reader.translate.data.OnnxOfficialModelCatalog
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -24,7 +25,13 @@ class BubbleReaderTextDetector @Inject constructor(
             BitmapDecoderCompat.decode(sourceUri.toFile())
         }
         return try {
-            detect(bitmap)
+            TranslateStore.record(
+                "pipe detector bitmap=${bitmap.width}x${bitmap.height} " +
+                    "bytes=${bitmap.allocationByteCount / 1024}KB",
+            )
+            detect(bitmap).also { regions ->
+                TranslateStore.record("pipe detector boxes=${regions.size}")
+            }
         } finally {
             bitmap.recycle()
         }
