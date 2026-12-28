@@ -168,6 +168,9 @@ object TranslateRunner {
             bubbleDetector ?: BubbleDetector(context.applicationContext).also { bubbleDetector = it }
         }
 
+    /** r94: one page through the ported pipeline at a time. */
+    private val portedLock = Mutex()
+
     private fun cache(context: Context): TranslateCache {
         appContext = context.applicationContext
         cache?.let { return it }
@@ -2192,6 +2195,11 @@ object TranslateRunner {
             return false
         }
         val sourceUri = Uri.fromFile(tempFile)
+        // r94: the ported path holds the detector session, the renderer's state and the
+        // translation bridge, none of which is safe for two pages at once. One page at a
+        // time, and the bitmap we staged is released before the processor decodes it again:
+        // a tall webtoon page held three full-size copies at once and the process was killed.
+        if (own && !source.isRecycled) source.recycle()
         var drawn = false
         try {
             if (mode != TranslateEngine.AI) {
@@ -2218,11 +2226,39 @@ object TranslateRunner {
                         ReaderPageListHolder.mangaTitle,
                         glossary = session.glossaryFor(texts),
                     )
+                    // r94: a line of several words answered with one Arabic word is the name
+                    // glossary eating the line ("GARY, YOU DECREPIT" came back as a name). Those
+                    // lines go to the free engine instead of being drawn as a stray word.
+                    val thin = texts.indices.filter { index ->
+                        val source = texts[index]
+                        val answer = answers.getOrNull(index)?.trim().orEmpty()
+                        val sourceWords = Regex("[A-Za-z']+").findAll(source).count()
+                        val answerWords = answer.split(' ', '\n').count { word ->
+                            word.any { it in '\u0600'..'\u06FF' }
+                        }
+                        sourceWords >= 3 && answerWords <= 1
+                    }
+                    val rescued = if (thin.isEmpty()) {
+                        emptyMap()
+                    } else {
+                        engine.translateBlocks(
+                            thin.map { TranslateBlock(texts[it], "", 0f, 0f, 1f, 1f) },
+                            src,
+                            tgt,
+                            session,
+                            page.id,
+                        ).associate { it.original to it.translated }
+                    }
                     texts.mapIndexedNotNull { index, text ->
-                        val merged = TranslateTextCleanup.guardOutput(
+                        val guarded = TranslateTextCleanup.guardOutput(
                             text,
                             answers.getOrNull(index)?.trim().orEmpty(),
                         )
+                        val merged = if (index in thin) {
+                            rescued[text]?.takeIf { it.isNotBlank() } ?: guarded
+                        } else {
+                            guarded
+                        }
                         if (merged.isBlank()) null else text to merged
                     }.toMap()
                 }
@@ -2256,7 +2292,11 @@ object TranslateRunner {
         tag: String,
     ): Boolean {
         if (newerWriter(page.id, stamp)) return false
-        val renderedUri = processor.process(page, sourceUri, forceEnabled = true)
+        TranslateStore.record("ported page=${page.id} $tag start")
+        val renderedUri = portedLock.withLock {
+            processor.process(page, sourceUri, forceEnabled = true)
+        }
+        TranslateStore.record("ported page=${page.id} $tag drawn=${renderedUri != sourceUri}")
         if (renderedUri == sourceUri) {
             TranslateStore.record("ported page=${page.id} $tag drew nothing")
             return false

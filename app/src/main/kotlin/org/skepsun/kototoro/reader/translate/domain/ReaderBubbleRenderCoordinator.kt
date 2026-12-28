@@ -64,13 +64,14 @@ internal class ReaderBubbleRenderCoordinator(
                 }
                 continue
             }
+            val patched = prepared.copy(paintBackground = bubbleLikeRegion)
             prepared.debugOverlay?.let { overlay ->
                 log {
                     "bubble debug diagnosis=${overlay.diagnosis} detectorAnchored=${overlay.detectorAnchored} vertical=${overlay.verticalPreferred} " +
                         "source=${overlay.sourceRect} content=${overlay.contentRect} prepared=${overlay.preparedRect} contentArea=${overlay.contentAreaRect}"
                 }
             }
-            preparedBubbles.add(prepared)
+            preparedBubbles.add(patched)
         }
         val filteredBubbles = suppressSparseOverlappingBubbles(preparedBubbles)
         return BubbleRenderPreparationResult(

@@ -416,7 +416,8 @@ class ReaderPageTranslationProcessor @Inject constructor(
             val nonEmptyTranslatedCount = renderPreparation.nonEmptyTranslatedCount
             // Two-pass render: draw all bubble backgrounds first, then all texts to avoid later bubbles covering earlier texts.
             for (bubble in preparedBubbles) {
-                drawBubbleBackground(canvas, bubble, bitmap)
+                // r94: free text sits on the art, so only a real bubble is patched.
+                if (bubble.paintBackground) drawBubbleBackground(canvas, bubble, bitmap)
             }
             for (bubble in preparedBubbles) {
                 drawBubbleText(canvas, bubble)
@@ -2315,13 +2316,23 @@ class ReaderPageTranslationProcessor @Inject constructor(
         }
         val contentWidth = max(1, resolvedRect.width() - padding * 2)
         val contentHeight = max(1, resolvedRect.height() - padding * 2)
+        // r94: fit once more against the rect that will actually be drawn. The loop above fits
+        // to the previous rect and then shrinks the rect, so its layout could be taller than the
+        // box and the last line was drawn past the bubble's lower edge.
+        val finalFit = fitHorizontalLayout(
+            text = text,
+            width = contentWidth,
+            height = contentHeight,
+            initialTextSize = initialHorizontalTextSize(text, contentWidth, contentHeight),
+            allowEllipsize = allowEllipsize,
+        )
         return SingleBoxBubbleFit(
             bubble = PreparedBubble(
                 rect = resolvedRect,
                 padding = padding,
                 contentWidth = contentWidth,
                 contentHeight = contentHeight,
-                layout = fit.layout,
+                layout = finalFit.layout,
                 verticalPlan = null,
                 debugOverlay = buildBubbleDebugOverlay(
                     input = input,
@@ -2331,7 +2342,7 @@ class ReaderPageTranslationProcessor @Inject constructor(
                     contentHeight = contentHeight,
                 ),
             ),
-            score = fit.overflow + if (fit.truncated) contentHeight + 1 else 0,
+            score = finalFit.overflow + if (finalFit.truncated) contentHeight + 1 else 0,
         )
     }
 

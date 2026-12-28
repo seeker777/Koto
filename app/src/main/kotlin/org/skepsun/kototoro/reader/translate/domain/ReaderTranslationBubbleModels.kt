@@ -106,6 +106,12 @@ internal data class PreparedBubble(
     val verticalPlan: VerticalLayoutPlan?,
     val segments: List<PreparedBubbleSegment> = emptyList(),
     val debugOverlay: BubbleDebugOverlay? = null,
+    /**
+     * r94: whether this region is a bubble and gets a filled patch. Free text laid over the
+     * artwork is not a bubble: its Arabic is drawn straight on the page, the way the old build
+     * left it, instead of a rounded rectangle being pasted over the art.
+     */
+    val paintBackground: Boolean = true,
 )
 
 internal data class PreparedBubbleSegment(
