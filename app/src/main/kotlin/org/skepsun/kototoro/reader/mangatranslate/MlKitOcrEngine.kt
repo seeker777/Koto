@@ -140,12 +140,17 @@ class MlKitOcrEngine : OcrEngine {
             // ML Kit often hands back a bubble's first line as its own
             // block; BubbleGrouping rejoins it on line geometry, with every
             // open group a candidate, not just the one before it.
-            val paragraphs = BubbleGrouping.group(areas) { area ->
-                BubbleGrouping.Box(
-                    area.left, area.top, area.right, area.bottom,
-                    area.lineHeight, area.lineGap,
-                )
-            }
+            // r89: one tile on its own has no page-level bubble boxes, so this stays
+            // the geometry rule: the named argument keeps the lambda off bubbleOf.
+            val paragraphs = BubbleGrouping.group(
+                items = areas,
+                boxOf = { area ->
+                    BubbleGrouping.Box(
+                        area.left, area.top, area.right, area.bottom,
+                        area.lineHeight, area.lineGap,
+                    )
+                },
+            )
 
             val blocks = paragraphs.mapNotNull { paragraph ->
                 val left = paragraph.minOf { it.left }
