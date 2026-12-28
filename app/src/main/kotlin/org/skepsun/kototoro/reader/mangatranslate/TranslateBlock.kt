@@ -12,7 +12,19 @@ data class TranslateBlock(
     val lineHeight: Float = 0f,
     /** The block's own gap between line boxes, same units; 0 for one line. */
     val lineGap: Float = 0f,
+    /**
+     * r91: the detected bubble this block sits in, page-normalised. The text is laid out
+     * in [left]..[bottom] as always; this is only the bubble the renderer paints, so the
+     * patch covers the bubble and its colour is the bubble's own, not the art around it.
+     */
+    val bubbleLeft: Float = 0f,
+    val bubbleTop: Float = 0f,
+    val bubbleRight: Float = 0f,
+    val bubbleBottom: Float = 0f,
 ) {
+    /** Whether a detected bubble came with this block. */
+    val hasBubble: Boolean get() = bubbleRight > bubbleLeft && bubbleBottom > bubbleTop
+
     val width: Float get() = right - left
     val height: Float get() = bottom - top
 }
@@ -166,17 +178,92 @@ object BubbleGrouping {
         return gap <= allowed && overlapRatio >= 0.55f && aligned
     }
 
+    /** How much of a block's own area must sit inside a box before it is that box's text. */
+    private const val MATCH_OVERLAP = 0.28f
+
+    /** A gap in page fractions that is small enough to ignore: about two density-independent pixels. */
+    private const val SLACK = 0.004f
+
+    /**
+     * Which detected bubble a block's text belongs to, or -1 when it belongs to none.
+     *
+     * r91, taken from the KoTo Lite build that grouped well: a block belongs to a bubble
+     * if its centre is inside the box, OR a real share of its own area overlaps the box,
+     * OR its centre is inside the box grown by a tenth. The share test is what keeps a
+     * line sitting on the bubble's rim from being orphaned by a pixel.
+     *
+     * When two boxes both claim a block the tightest one wins: a centre inside beats an
+     * overlap, a larger share beats a smaller, and a smaller box beats a bigger.
+     */
+    fun nearest(box: Box, bubbles: List<Box>): Int {
+        if (bubbles.isEmpty()) return -1
+        val cx = (box.left + box.right) / 2f
+        val cy = (box.top + box.bottom) / 2f
+        val ownArea = (box.right - box.left) * (box.bottom - box.top)
+        var best = -1
+        var bestScore = Float.MIN_VALUE
+        var bestArea = Float.MAX_VALUE
+        for (index in bubbles.indices) {
+            val bubble = bubbles[index]
+            val padX = maxOf(SLACK, (bubble.right - bubble.left) * 0.10f)
+            val padY = maxOf(SLACK, (bubble.bottom - bubble.top) * 0.10f)
+            val centreInside = cx >= bubble.left && cx <= bubble.right &&
+                cy >= bubble.top && cy <= bubble.bottom
+            val paddedCentre = cx >= bubble.left - padX && cx <= bubble.right + padX &&
+                cy >= bubble.top - padY && cy <= bubble.bottom + padY
+            val share = if (ownArea > 0f) overlapArea(box, bubble) / ownArea else 0f
+            if (!centreInside && share < MATCH_OVERLAP && !paddedCentre) continue
+            val area = (bubble.right - bubble.left) * (bubble.bottom - bubble.top)
+            val score = share + if (centreInside) 1f else 0f
+            if (score > bestScore || (score == bestScore && area < bestArea)) {
+                best = index
+                bestScore = score
+                bestArea = area
+            }
+        }
+        return best
+    }
+
+    /**
+     * r91: the rule for text that sits in no bubble at all - narration, a sound effect,
+     * a caption. Taken from the KoTo Lite build: a column pair or a row pair, judged on
+     * the lettering's own direction, with a cap on how much the merged box may inflate so
+     * two far-apart captions never become one block.
+     */
+    fun fallbackBubble(above: Box, below: Box): Boolean {
+        val minW = minOf(above.right - above.left, below.right - below.left).coerceAtLeast(1e-4f)
+        val minH = minOf(above.bottom - above.top, below.bottom - below.top).coerceAtLeast(1e-4f)
+        val gapX = axisGap(above.left, above.right, below.left, below.right)
+        val gapY = axisGap(above.top, above.bottom, below.top, below.bottom)
+        val xRatio = overlapLen(above.left, above.right, below.left, below.right) / minW
+        val yRatio = overlapLen(above.top, above.bottom, below.top, below.bottom) / minH
+        val dx = kotlin.math.abs((above.left + above.right) / 2f - (below.left + below.right) / 2f)
+        val dy = kotlin.math.abs((above.top + above.bottom) / 2f - (below.top + below.bottom) / 2f)
+        val vertical = (above.bottom - above.top) > (above.right - above.left) * 1.2f &&
+            (below.bottom - below.top) > (below.right - below.left) * 1.2f
+        val column = yRatio >= 0.28f && gapX <= minW * 0.60f + SLACK && dx <= minW * 1.75f
+        val row = xRatio >= 0.28f && gapY <= minH * 0.70f + SLACK && dy <= minH * 1.75f
+        if (!(if (vertical) column else row)) return false
+        val mergedWidth = maxOf(above.right, below.right) - minOf(above.left, below.left)
+        val mergedHeight = maxOf(above.bottom, below.bottom) - minOf(above.top, below.top)
+        val sum = (above.right - above.left) * (above.bottom - above.top) +
+            (below.right - below.left) * (below.bottom - below.top)
+        if (sum <= 0f) return false
+        return (mergedWidth * mergedHeight) / sum <= 1.85f
+    }
+
     /**
      * Groups [items], already in reading order, into bubbles. Every open
      * group is a candidate and the closest one wins: comparing only with the
      * last group meant a neighbouring bubble or a sound effect whose top
      * fell between one bubble's two halves kept those halves apart forever.
      *
-     * r89: when [bubbleOf] answers, the detected bubble is the boundary. Two items
-     * inside the same detected bubble join on the bubble's own spacing; two items in
-     * different bubbles never join, however close their lettering sits; an item
-     * inside no bubble (narration, a sound effect) is judged exactly as before.
-     * With no detection at all [bubbleOf] is null and this is the old rule untouched.
+     * r91: when [bubbleOf] answers, a detected bubble IS the boundary.
+     *  - two blocks inside the same bubble are one block, whatever their spacing;
+     *  - two blocks inside two different bubbles are never one block;
+     *  - a block in a bubble and a block in none are never one block;
+     *  - two blocks in no bubble are judged by [fallbackBubble] instead of the old
+     *    line rule, which is kept for a page with no detection at all ([bubbleOf] null).
      */
     fun <T> group(
         items: List<T>,
@@ -192,11 +279,15 @@ object BubbleGrouping {
             for (candidate in groups) {
                 val last = boxOf(candidate.last())
                 val theirs = bubbleOf?.invoke(candidate.last()) ?: -1
-                // r90: a wall only between two different detected bubbles. A block inside
-                // a bubble and one outside every bubble (narration, or a line a tight box
-                // clips) falls back to the geometry rule instead of being split for ever.
-                if (mine >= 0 && theirs >= 0 && theirs != mine) continue
-                val joins = if (mine >= 0 && theirs == mine) insideBubble(last, box) else sameBubble(last, box)
+                val joins = when {
+                    bubbleOf == null -> sameBubble(last, box)
+                    mine >= 0 && theirs == mine -> true
+                    // r91: the old line rule stays, and the caption rule is a second
+                    // chance beside it, so text outside every bubble can only ever join
+                    // more often than before, never less.
+                    mine < 0 && theirs < 0 -> sameBubble(last, box) || fallbackBubble(last, box)
+                    else -> false
+                }
                 if (!joins) continue
                 val gap = box.top - last.bottom
                 if (gap < bestGap) {
@@ -209,17 +300,18 @@ object BubbleGrouping {
         return groups
     }
 
-    /**
-     * Two text boxes inside one detected bubble: the bubble says they are one bubble,
-     * so only a jump too big for any lettering splits them, and only a real side-by-side
-     * layout keeps them apart.
-     */
-    private fun insideBubble(above: Box, below: Box): Boolean {
-        val gap = below.top - above.bottom
-        val overlap = minOf(above.right, below.right) - maxOf(above.left, below.left)
-        val narrower = minOf(above.right - above.left, below.right - below.left)
-        if (narrower <= 0f || overlap <= 0f) return false
-        val line = minOf(above.lineHeight, below.lineHeight).takeIf { it > 0f } ?: 0.02f
-        return gap <= line * 3f && overlap / narrower > 0.2f
+    private fun overlapLen(aStart: Float, aEnd: Float, bStart: Float, bEnd: Float): Float =
+        (minOf(aEnd, bEnd) - maxOf(aStart, bStart)).coerceAtLeast(0f)
+
+    private fun axisGap(aStart: Float, aEnd: Float, bStart: Float, bEnd: Float): Float = when {
+        aEnd < bStart -> bStart - aEnd
+        bEnd < aStart -> aStart - bEnd
+        else -> 0f
+    }
+
+    private fun overlapArea(a: Box, b: Box): Float {
+        val w = overlapLen(a.left, a.right, b.left, b.right)
+        val h = overlapLen(a.top, a.bottom, b.top, b.bottom)
+        return w * h
     }
 }

@@ -20,9 +20,6 @@ import kotlin.math.roundToInt
  */
 class PageTranslationEngine(private val ocr: OcrEngine) {
 
-    /** r90: how far a detected box is grown before a block is called inside it. */
-    private val BUBBLE_SLACK = 0.04f
-
     /**
      * r89: set by the runner once it has a context. Null (never set, or the model could
      * not load) keeps the geometry-only grouping this engine has always used.
@@ -154,19 +151,13 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
     ): List<TranslateBlock> {
         if (blocks.size <= 1) return blocks
         val ordered = MangaReadingOrder.order(blocks)
-        // r89: which detected bubble a block sits in, by its centre; -1 outside every
-        // bubble (narration, sound effects), which keeps the old rule for those.
+        // r91: the bubble a block's text belongs to, by centre, by a share of its own
+        // area, or by a centre inside the box grown a tenth. -1 means no bubble at all.
         val bubbleOf: ((TranslateBlock) -> Int)? = if (bubbles.isEmpty()) null else { block ->
-            val cx = (block.left + block.right) / 2f
-            val cy = (block.top + block.bottom) / 2f
-            bubbles.indexOfFirst { bubble ->
-                // r90: the box is grown by 4% before the test, so a line sitting on the
-                // bubble's rim counts as inside instead of being orphaned by a pixel.
-                val slackX = (bubble.right - bubble.left) * BUBBLE_SLACK
-                val slackY = (bubble.bottom - bubble.top) * BUBBLE_SLACK
-                cx >= bubble.left - slackX && cx <= bubble.right + slackX &&
-                    cy >= bubble.top - slackY && cy <= bubble.bottom + slackY
-            }
+            BubbleGrouping.nearest(
+                BubbleGrouping.Box(block.left, block.top, block.right, block.bottom, block.lineHeight, block.lineGap),
+                bubbles,
+            )
         }
         val groups = BubbleGrouping.group(
             ordered,
@@ -179,25 +170,35 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             bubbleOf,
         )
         return groups.map { group ->
+            // r91: the bubble travels with the block, one block or several, so the renderer
+            // paints the bubble itself and samples the bubble's own colour.
+            val host = bubbleOf?.invoke(group[0])?.let { bubbles.getOrNull(it) }
             if (group.size == 1) {
-                group[0]
+                group[0].withBubble(host)
             } else {
-                // r90: a group that sits inside a detected bubble keeps its box inside that
-                // bubble, so the renderer's colour ring never reaches the art around it and
-                // a white bubble stays white.
-                val host = bubbleOf?.invoke(group[0])?.let { bubbles.getOrNull(it) }
                 TranslateBlock(
                     original = group.joinToString(" ") { it.original }.replace(Regex("\\s+"), " ").trim(),
                     translated = "",
-                    left = maxOf(group.minOf { it.left }, host?.left ?: 0f),
-                    top = maxOf(group.minOf { it.top }, host?.top ?: 0f),
-                    right = minOf(group.maxOf { it.right }, host?.right ?: 1f),
-                    bottom = minOf(group.maxOf { it.bottom }, host?.bottom ?: 1f),
+                    left = group.minOf { it.left },
+                    top = group.minOf { it.top },
+                    right = group.maxOf { it.right },
+                    bottom = group.maxOf { it.bottom },
                     lineHeight = group.map { it.lineHeight }.filter { it > 0f }.minOrNull() ?: 0f,
                     lineGap = group.maxOf { it.lineGap },
-                )
+                ).withBubble(host)
             }
         }
+    }
+
+    /** The same block with the detected bubble it sits in, when there is one. */
+    private fun TranslateBlock.withBubble(bubble: BubbleGrouping.Box?): TranslateBlock {
+        if (bubble == null) return this
+        return copy(
+            bubbleLeft = bubble.left,
+            bubbleTop = bubble.top,
+            bubbleRight = bubble.right,
+            bubbleBottom = bubble.bottom,
+        )
     }
 
     /**

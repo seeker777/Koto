@@ -45,7 +45,11 @@ object TranslateRenderer {
         val lastFill: Int = 0,
     )
 
-    private class Group(val rect: RectF, val blocks: MutableList<TranslateBlock>) {
+    private class Group(
+        val rect: RectF,
+        val patch: RectF,
+        val blocks: MutableList<TranslateBlock>,
+    ) {
         /**
          * The group's text, in reading order. A block whose text is already in the group is dropped,
          * and a block that merely extends it replaces it, so one bubble can never read twice even
@@ -108,30 +112,30 @@ object TranslateRenderer {
             alpha = 255
         }
         val groups = merge(blocks, output.width, output.height)
-        val placed = ArrayList<Placed>(groups.size)
+        val placed = ArrayList<Pair<Group, Placed>>(groups.size)
         for (group in groups) {
             val pad = max(4f, min(group.rect.width(), group.rect.height()) * 0.06f)
             // The bubble's own colour, read from the untouched page before any patch is drawn:
             // a black bubble stays black instead of getting a white box pasted into it.
-            val fillColor = sampleBubbleColor(source, group.rect)
+            val fillColor = sampleBubbleColor(source, group.patch)
             val item = layoutBlock(
                 group.text, group.rect, pad, typeface, scale, fillColor, bold,
                 groups.filter { it !== group }.map { it.rect },
                 output.width, output.height,
             ) ?: continue
-            placed += item
+            placed += group to item
         }
         // Every patch first: a patch can then never cover a translation drawn before it.
         // The patch reaches past the text rect and its edge is feathered: a tight
         // rounded rect left the original white lettering showing at the corners
         // and a hard black slab against gradient art (Ahmed's MADNESS page).
         if (fillBackground) {
-            for (item in placed) {
+            for ((group, item) in placed) {
                 val reach = item.pad * 1.5f
-                val patchLeft = max(0f, item.left - reach)
-                val patchTop = max(0f, item.top - reach)
-                val patchRight = min(output.width.toFloat(), item.right + reach)
-                val patchBottom = min(output.height.toFloat(), item.bottom + reach)
+                val patchLeft = max(0f, group.patch.left - reach)
+                val patchTop = max(0f, group.patch.top - reach)
+                val patchRight = min(output.width.toFloat(), group.patch.right + reach)
+                val patchBottom = min(output.height.toFloat(), group.patch.bottom + reach)
                 val radius = min(patchRight - patchLeft, patchBottom - patchTop) * 0.18f
                 val feather = max(4f, item.pad * 0.9f)
                 background.color = item.fillColor
@@ -152,7 +156,7 @@ object TranslateRenderer {
         var lastRight = 0
         var lastBottom = 0
         var lastSize = 0f
-        for (item in placed) {
+        for ((_, item) in placed) {
             val boxHeight = item.bottom - item.top
             val offsetY = item.top + item.pad + max(0f, (boxHeight - 2 * item.pad - item.layout.height) / 2f)
             canvas.save()
@@ -285,18 +289,32 @@ object TranslateRenderer {
                 block.bottom * pageHeight,
             )
             if (rect.width() < 12f || rect.height() < 12f) continue
+            // r91: the bubble is what gets painted and sampled; the text box only lays
+            // the text out. A block with no bubble paints its own box as it always did.
+            val patch = if (block.hasBubble) {
+                RectF(
+                    block.bubbleLeft * pageWidth,
+                    block.bubbleTop * pageHeight,
+                    block.bubbleRight * pageWidth,
+                    block.bubbleBottom * pageHeight,
+                )
+            } else {
+                RectF(rect)
+            }
             val touching = ArrayList<Group>()
             for (group in groups) {
                 if (RectF.intersects(group.rect, rect)) touching += group
             }
             if (touching.isEmpty()) {
-                groups += Group(rect, mutableListOf(block))
+                groups += Group(rect, patch, mutableListOf(block))
             } else {
                 val first = touching.first()
                 first.rect.union(rect)
+                first.patch.union(patch)
                 first.blocks += block
                 for (other in touching.drop(1)) {
                     first.rect.union(other.rect)
+                    first.patch.union(other.patch)
                     first.blocks += other.blocks
                     groups.remove(other)
                 }
