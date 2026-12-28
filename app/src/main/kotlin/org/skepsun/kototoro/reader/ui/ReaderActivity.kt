@@ -159,7 +159,6 @@ class ReaderActivity :
     private val viewModel: ReaderViewModel by viewModels()
     private val pagesViewModel: PagesViewModel by viewModels()
     private val bookmarksViewModel: BookmarksViewModel by viewModels()
-    private val translateViewModel: org.skepsun.kototoro.reader.mangatranslate.TranslateViewModel by viewModels()
 
     override val readerMode: ReaderMode?
         get() = if (::composeReaderController.isInitialized) composeReaderController.readerMode else null
@@ -224,9 +223,6 @@ class ReaderActivity :
             text.contains("No such file", ignoreCase = true) ||
             text.contains("ENOENT", ignoreCase = true)
         if (recovered) {
-            org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                "recovered page failure: $text",
-            )
         }
         return recovered
     }
@@ -337,7 +333,7 @@ class ReaderActivity :
                         composeReaderController.toggleChapters(DETAILS_TAB_BOOKMARKS)
                     },
                     onDownload = ::onDownloadClick,
-                    onTranslate = { toggleMangaTranslationExclusion() },
+                    onTranslate = { openTranslationSettings() },
                     onTranslateLongClick = { false },
                     onOptions = {
                         if (!composeReaderController.closeOptions()) openMenu()
@@ -493,17 +489,10 @@ class ReaderActivity :
                     onDownload = ::onDownloadClick,
                     onRotate = ::toggleScreenOrientation,
                     onAutoScroll = { onScrollTimerClick(false) },
-                    onTranslation = { toggleMangaTranslationExclusion() },
-                    onRetranslatePage = { translateViewModel.retranslate(viewModel.getCurrentPage()) },
-                    onRetryFailedTranslations = { translateViewModel.retranslate(viewModel.getCurrentPage()) },
-                    onRetranslateChapter = {
-                        viewModel.getCurrentPage()?.let { current ->
-                            translateViewModel.retranslateChapter(
-                                org.skepsun.kototoro.reader.mangatranslate.ReaderPageListHolder.pages,
-                                current,
-                            )
-                        }
-                    },
+                    onTranslation = { openTranslationSettings() },
+                    onRetranslatePage = { },
+                    onRetryFailedTranslations = { },
+                    onRetranslateChapter = { },
                     onTranslationSettings = { openTranslationSettings() },
                     onOpenSettings = router::openReaderSettings,
                     onColorFilterChanged = { colorFilter ->
@@ -565,7 +554,7 @@ class ReaderActivity :
                         org.skepsun.kototoro.reader.ui.compose.design.ReaderControlDestination.DISPLAY -> openMenu()
                         org.skepsun.kototoro.reader.ui.compose.design.ReaderControlDestination.TOOLS -> composeReaderController.showTools()
                         org.skepsun.kototoro.reader.ui.compose.design.ReaderControlDestination.TRANSLATION -> {
-                            translateViewModel.toggle(viewModel.getCurrentPage())
+
                         }
                         org.skepsun.kototoro.reader.ui.compose.design.ReaderControlDestination.CHAPTERS_PANEL -> {
                             composeReaderController.toggleChapters()
@@ -614,10 +603,6 @@ class ReaderActivity :
             .onEach { details ->
                 composeReaderController.updateChapterPanel {
                     copy(downloadedFilterVisible = details?.local != null)
-                }
-                details?.id?.let { id ->
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
-                        .setCurrentMangaId(this@ReaderActivity, id)
                 }
             }
             .launchIn(lifecycleScope)
@@ -1143,8 +1128,7 @@ class ReaderActivity :
     override fun openMenu() {
         composeReaderController.updateActions {
             copy(
-                translateActive = !org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
-                    .isMangaExcluded(this@ReaderActivity),
+                translateActive = false,
             )
         }
         setUiIsVisible(true)
@@ -1307,14 +1291,13 @@ class ReaderActivity :
         }
     }
 
-    private fun isTranslationEnabled(): Boolean =
-        org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.isEnabled(this)
+    private fun isTranslationEnabled(): Boolean = false
 
     private fun openTranslationSettings() {
         startActivity(
             Intent(
                 this,
-                org.skepsun.kototoro.reader.mangatranslate.TranslateSettingsActivity::class.java,
+                org.skepsun.kototoro.settings.TranslationSettingsActivity::class.java,
             ),
         )
     }
@@ -1329,28 +1312,7 @@ class ReaderActivity :
      * again. The same state backs the switch in translation settings.
      */
     private fun toggleMangaTranslationExclusion() {
-        val settings = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
-        val mangaId = viewModel.getContentOrNull()?.id ?: settings.currentMangaId(this)
-        if (mangaId == 0L) {
-            openTranslationSettings()
-            return
-        }
-        val excluded = !settings.isMangaExcluded(this, mangaId)
-        settings.setMangaExcluded(this, mangaId, excluded)
-        composeReaderController.updateActions { copy(translateActive = !excluded) }
-        if (excluded) {
-            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.autoPaused = true
-            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.cancelAll()
-            org.skepsun.kototoro.reader.mangatranslate.TranslateStore.reset()
-            composeReaderController.showMessage("الترجمة: متوقفة", TOAST_DURATION)
-        } else {
-            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.autoPaused = false
-            settings.setEnabledGlobally(this, true)
-            composeReaderController.showMessage("الترجمة: مفعّلة", TOAST_DURATION)
-            if (settings.isEnabledGlobally(this)) {
-                viewModel.getCurrentPage()?.let { translateViewModel.request(it) }
-            }
-        }
+        openTranslationSettings()
     }
 
     override fun onTranslateLongClick(): Boolean {
@@ -1399,8 +1361,6 @@ class ReaderActivity :
     private fun onUiStateChanged(pair: Pair<ReaderUiState?, ReaderUiState?>) {
         val (previous: ReaderUiState?, uiState: ReaderUiState?) = pair
         title = uiState?.mangaName ?: getString(R.string.loading_)
-        org.skepsun.kototoro.reader.mangatranslate.ReaderPageListHolder.mangaTitle =
-            uiState?.mangaName
         updateReaderInfoBar(uiState)
         if (uiState == null) {
             composeReaderController.setTitle(title.toString(), "")
