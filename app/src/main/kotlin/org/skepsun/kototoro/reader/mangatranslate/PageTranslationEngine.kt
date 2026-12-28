@@ -610,5 +610,9 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
 
         /** Tiles of one page read at the same time. */
         const val TILE_CONCURRENCY = 2
+
+        /** r93: boxes one page may OCR separately, and the smallest box worth reading. */
+        const val MAX_BOXES_PER_PAGE = 40
+        const val MIN_BOX_SIDE = 24
     }
 }
