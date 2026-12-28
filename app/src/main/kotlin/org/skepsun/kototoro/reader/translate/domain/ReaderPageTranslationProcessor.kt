@@ -171,6 +171,9 @@ class ReaderPageTranslationProcessor @Inject constructor(
     private var renderCacheEpoch: Int = 0
     @Volatile
     private var lastResolvedOcrPipelineStrategy: String = OCR_STRATEGY_PAGE_DET_REC
+    /** r93: the bubble colour last sampled while its text was laid out. */
+    @Volatile
+    private var currentFill: Int = Color.WHITE
     private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         style = Paint.Style.FILL
@@ -1080,13 +1083,17 @@ class ReaderPageTranslationProcessor @Inject constructor(
     private fun prepareTranslatedBubble(
         input: BubbleInput,
         text: String,
-        bitmapWidth: Int,
-        bitmapHeight: Int,
+        source: Bitmap,
         bubbleLikeRegion: Boolean,
     ): PreparedBubble? {
+        val bitmapWidth = source.width
+        val bitmapHeight = source.height
         if (bitmapWidth <= 1 || bitmapHeight <= 1) {
             return null
         }
+        // r93: the bubble's own colour, sampled here so its text can be given a colour that
+        // reads on it. The paint samples again when it draws the patch.
+        currentFill = KotoBubbleFill.sample(source, input.rect)
         val rect = input.rect
         val verticalPreferred = input.verticalPreferred
         val detectorAnchored = input.detectorAnchored
@@ -1485,13 +1492,16 @@ class ReaderPageTranslationProcessor @Inject constructor(
         return brightRatio >= 0.62f
     }
 
-    private fun readerTranslationRenderStyle(): ReaderTranslationRenderStyle {
-        return ReaderTranslationRenderStyle.fromPreference(settings.readerTranslationRenderStyle)
-    }
+    /**
+     * r93: this build has no render-style setting of its own, and the pipeline's default is the
+     * compact overlay, which paints a black block over the art. Our reader always replaces the
+     * bubble with its own colour, so the style is fixed to that.
+     */
+    private fun readerTranslationRenderStyle(): ReaderTranslationRenderStyle = ReaderTranslationRenderStyle.REPLACE
 
     private fun renderTextColor(): Int {
         return when (readerTranslationRenderStyle()) {
-            ReaderTranslationRenderStyle.REPLACE -> Color.BLACK
+            ReaderTranslationRenderStyle.REPLACE -> KotoBubbleFill.textColorFor(currentFill)
             ReaderTranslationRenderStyle.COMPACT_OVERLAY -> Color.WHITE
         }
     }

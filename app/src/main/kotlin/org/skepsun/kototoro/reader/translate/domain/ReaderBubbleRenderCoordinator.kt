@@ -9,7 +9,7 @@ internal class ReaderBubbleRenderCoordinator(
     private val isLikelyGarbledText: (String) -> Boolean,
     private val shouldSuppressRenderedBubble: (String, String, String) -> Boolean,
     private val isLikelySpeechBubbleRegion: (Bitmap, android.graphics.Rect) -> Boolean,
-    private val prepareTranslatedBubble: (BubbleInput, String, Int, Int, Boolean) -> PreparedBubble?,
+    private val prepareTranslatedBubble: (BubbleInput, String, Bitmap, Boolean) -> PreparedBubble?,
     private val qualityFilterEnabled: () -> Boolean,
     private val log: (() -> String) -> Unit,
     private val oneLine: (String, Int) -> String,
@@ -55,8 +55,7 @@ internal class ReaderBubbleRenderCoordinator(
             val prepared = prepareTranslatedBubble(
                 bubble,
                 translated,
-                bitmap.width,
-                bitmap.height,
+                bitmap,
                 bubbleLikeRegion,
             )
             if (prepared == null) {

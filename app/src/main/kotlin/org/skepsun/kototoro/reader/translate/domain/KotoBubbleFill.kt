@@ -15,6 +15,20 @@ import kotlin.math.max
  */
 internal object KotoBubbleFill {
 
+    /** Black or white text, whichever contrasts more with [fillColor]. */
+    fun textColorFor(fillColor: Int): Int {
+        fun linear(channel: Int): Double {
+            val srgb = channel / 255.0
+            return if (srgb <= 0.03928) srgb / 12.92 else Math.pow((srgb + 0.055) / 1.055, 2.4)
+        }
+        val luminance = 0.2126 * linear(Color.red(fillColor)) +
+            0.7152 * linear(Color.green(fillColor)) +
+            0.0722 * linear(Color.blue(fillColor))
+        val contrastWithWhite = 1.05 / (luminance + 0.05)
+        val contrastWithBlack = (luminance + 0.05) / 0.05
+        return if (contrastWithWhite >= contrastWithBlack) Color.WHITE else Color.BLACK
+    }
+
     fun sample(source: Bitmap, rect: Rect): Int = runCatching {
         val left = rect.left.coerceIn(0, source.width - 1)
         val top = rect.top.coerceIn(0, source.height - 1)

@@ -30,9 +30,12 @@ import kotlinx.coroutines.withTimeout
 import org.skepsun.kototoro.parsers.model.ContentPage
 import org.skepsun.kototoro.parsers.model.ContentSource
 import org.skepsun.kototoro.reader.domain.PageLoader
+import org.skepsun.kototoro.reader.translate.domain.KotoTranslationBridge
+import org.skepsun.kototoro.reader.translate.domain.ReaderPageTranslationProcessor
 import org.skepsun.kototoro.reader.ui.pager.ReaderPage
 import java.util.concurrent.ConcurrentHashMap
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 /**
@@ -1402,6 +1405,23 @@ object TranslateRunner {
                         return@withPermit
                     }
                 }
+                // r93: a reader page is read, translated and drawn by the ported r35 pipeline.
+                // The chapter pack keeps its own path until it is ported the same way.
+                if (reuseBlocks == null) {
+                    val ported = runPortedPage(
+                        context = context,
+                        loader = loader,
+                        page = page,
+                        state = state,
+                        pinned = pinned,
+                        mode = mode,
+                        config = config,
+                        session = session,
+                        stamp = stamp,
+                        preloaded = preloaded,
+                    )
+                    if (ported) return@withPermit
+                }
                 val fetchStarted = System.currentTimeMillis()
                 val loaded = preloaded?.takeIf { !it.isRecycled } ?: loadBitmap(context, loader, page)
                 fetchMs = System.currentTimeMillis() - fetchStarted
@@ -2131,6 +2151,132 @@ object TranslateRunner {
     }
 
     fun cacheSize(context: Context): Long = cache(context).sizeBytes()
+
+    /**
+     * r93: one page through the ported pipeline.
+     *
+     * The bitmap the reader already loaded is written to a file and handed to the processor,
+     * which detects the bubbles, reads each box, asks our engine for the Arabic through
+     * [KotoTranslationBridge] and draws the page itself. Hybrid runs the page twice - the free
+     * engine first so something shows, then the AI on top - and the processor's own OCR cache
+     * keeps the second pass from reading the page again.
+     */
+    private suspend fun runPortedPage(
+        context: Context,
+        loader: PageLoader,
+        page: ContentPage,
+        state: MutableStateFlow<TranslateState>,
+        pinned: Boolean,
+        mode: TranslateEngine,
+        config: AiConfig?,
+        session: TranslateSession,
+        stamp: Long,
+        preloaded: Bitmap?,
+    ): Boolean {
+        val processor = KotoPagePipeline.processor(context) ?: return false
+        val appSettings = KotoPagePipeline.settings(context) ?: return false
+        val sourceLang = TranslateSettings.sourceLanguage(context)
+        val targetLang = TranslateSettings.TARGET_LANGUAGE
+        appSettings.readerTranslationSourceLanguage = sourceLang
+        appSettings.readerTranslationTargetLanguage = targetLang
+        val own = preloaded == null
+        val source = preloaded?.takeIf { !it.isRecycled } ?: loadBitmap(context, loader, page) ?: return false
+        val tempFile = File(context.cacheDir, "koto-page-${page.id}.jpg")
+        try {
+            withContext(Dispatchers.IO) {
+                FileOutputStream(tempFile).use { out -> source.compress(Bitmap.CompressFormat.JPEG, 95, out) }
+            }
+        } catch (e: Throwable) {
+            TranslateStore.record("ported page=${page.id} could not stage the image: ${e.message}")
+            if (own) source.recycle()
+            return false
+        }
+        val sourceUri = Uri.fromFile(tempFile)
+        var drawn = false
+        try {
+            if (mode != TranslateEngine.AI) {
+                KotoTranslationBridge.translate = { texts, src, tgt ->
+                    val blocks = texts.map { TranslateBlock(it, "", 0f, 0f, 1f, 1f) }
+                    engine.translateBlocks(blocks, src, tgt, session, page.id)
+                        .associate { it.original to it.translated }
+                }
+                drawn = drawPortedPage(
+                    context, processor, page, sourceUri, state, pinned, stamp,
+                    store.key(page.id, TranslateSettings.isOverlayBackground(context), FAST_TAG),
+                    "fast",
+                ) || drawn
+            }
+            if (config != null) {
+                val previous = previousContext(
+                    context, page, config, TranslateSettings.isOverlayBackground(context),
+                )
+                KotoTranslationBridge.translate = { texts, src, tgt ->
+                    val answers = ai.translate(
+                        config,
+                        texts,
+                        previous,
+                        ReaderPageListHolder.mangaTitle,
+                        glossary = session.glossaryFor(texts),
+                    )
+                    texts.mapIndexedNotNull { index, text ->
+                        val merged = TranslateTextCleanup.guardOutput(
+                            text,
+                            answers.getOrNull(index)?.trim().orEmpty(),
+                        )
+                        if (merged.isBlank()) null else text to merged
+                    }.toMap()
+                }
+                drawn = drawPortedPage(
+                    context, processor, page, sourceUri, state, pinned, stamp,
+                    store.key(page.id, TranslateSettings.isOverlayBackground(context), aiTag(config)),
+                    "ai ${config.model}",
+                ) || drawn
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            TranslateStore.record("ported page=${page.id} failed: ${e.message}")
+        } finally {
+            KotoTranslationBridge.translate = null
+            if (own && !source.isRecycled) source.recycle()
+        }
+        return drawn
+    }
+
+    /** Draws the page through the ported pipeline and stores it under our own cache key. */
+    private suspend fun drawPortedPage(
+        context: Context,
+        processor: ReaderPageTranslationProcessor,
+        page: ContentPage,
+        sourceUri: Uri,
+        state: MutableStateFlow<TranslateState>,
+        pinned: Boolean,
+        stamp: Long,
+        key: String,
+        tag: String,
+    ): Boolean {
+        if (newerWriter(page.id, stamp)) return false
+        val renderedUri = processor.process(page, sourceUri, forceEnabled = true)
+        if (renderedUri == sourceUri) {
+            TranslateStore.record("ported page=${page.id} $tag drew nothing")
+            return false
+        }
+        val rendered = withContext(Dispatchers.IO) {
+            BitmapFactory.decodeFile(renderedUri.path)
+        } ?: return false
+        val translations = KotoTranslationBridge.lastTranslations
+        val blocks = translations.map { (original, translated) ->
+            TranslateBlock(original, translated, 0f, 0f, 1f, 1f)
+        }
+        val store = cache(context)
+        val uri = store.write(key, blocks, rendered, pinned, TranslateSettings.renderStyle(context))
+        rendered.recycle()
+        pageStamps[page.id] = stamp
+        state.value = TranslateState.Done(blocks, uri)
+        TranslateStore.record("ported page=${page.id} bubbles=${blocks.size} $tag")
+        if (!pinned) promoteFinishedChapter(context, page.id)
+        return true
+    }
 
     private suspend fun loadBitmap(context: Context, loader: PageLoader, page: ContentPage): Bitmap? =
         withContext(Dispatchers.IO) {
