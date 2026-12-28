@@ -2202,7 +2202,7 @@ object TranslateRunner {
                 }
                 drawn = drawPortedPage(
                     context, processor, page, sourceUri, state, pinned, stamp,
-                    store.key(page.id, TranslateSettings.isOverlayBackground(context), FAST_TAG),
+                    cache(context).key(page.id, TranslateSettings.isOverlayBackground(context), FAST_TAG),
                     "fast",
                 ) || drawn
             }
@@ -2228,7 +2228,7 @@ object TranslateRunner {
                 }
                 drawn = drawPortedPage(
                     context, processor, page, sourceUri, state, pinned, stamp,
-                    store.key(page.id, TranslateSettings.isOverlayBackground(context), aiTag(config)),
+                    cache(context).key(page.id, TranslateSettings.isOverlayBackground(context), aiTag(config)),
                     "ai ${config.model}",
                 ) || drawn
             }

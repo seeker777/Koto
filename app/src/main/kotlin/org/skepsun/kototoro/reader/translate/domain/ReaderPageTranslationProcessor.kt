@@ -108,43 +108,6 @@ class ReaderPageTranslationProcessor @Inject constructor(
         return snapshot.inputs.map(BubbleInput::sourceText)
     }
 
-    internal suspend fun retranslateBubble(pageId: Long, index: Int, expectedText: String, originalText: String): Boolean {
-        val snapshot = editingPages[pageId] ?: return false
-        val bubble = snapshot.inputs.getOrNull(index)?.takeIf { it.sourceText == expectedText } ?: return false
-        val correction = originalText.trim().takeIf(String::isNotEmpty) ?: return false
-        return processingSemaphore.withPermit {
-            if (editingPages[pageId] !== snapshot || viewedRenderKeys[pageId] != snapshot.renderKey) {
-                return@withPermit false
-            }
-            val translation = translationCoordinator.translateBlocksCached(
-                texts = listOf(correction),
-                sourceLang = snapshot.sourceLang,
-                targetLang = snapshot.targetLang,
-                useCache = false,
-            )[correction]?.takeIf(String::isNotBlank) ?: return@withPermit false
-            val inputs = snapshot.inputs.toMutableList().apply { this[index] = bubble.copy(sourceText = correction) }
-            val corrections = snapshot.corrections + (index to translation)
-            val editedKey = "${snapshot.renderKey}:bubble-edit:${java.util.UUID.randomUUID()}"
-            renderChapterPage(
-                pageId = pageId,
-                localUri = snapshot.localUri,
-                renderCacheKey = editedKey,
-                bubbleInputs = inputs,
-                translatedMap = snapshot.machineTranslations,
-                targetLang = snapshot.targetLang,
-                bubbleTranslations = corrections,
-            ) ?: return@withPermit false
-            val updated = snapshot.copy(inputs = inputs, corrections = corrections)
-            saveEditablePage(pageId, updated, editedKey)
-            synchronized(pageStateLock) {
-                if (editingPages[pageId] !== snapshot || viewedRenderKeys[pageId] != snapshot.renderKey) return@synchronized false
-                bubbleEdits.edit { putString(pageId.toString(), editedKey) }
-                editingPages.put(pageId, updated)
-                true
-            }
-        }
-    }
-
     private suspend fun rememberEditablePage(pageId: Long, snapshot: EditableTranslationPage) {
         saveEditablePage(pageId, snapshot)
         synchronized(pageStateLock) {
@@ -686,6 +649,8 @@ class ReaderPageTranslationProcessor @Inject constructor(
     ): List<OcrTextBlock> {
         return when (engine) {
             ReaderOcrEngine.MLKIT -> mlKitOcrEngine.recognize(request)
+            // r93: this build carries ML Kit only; the Paddle route is not compiled in.
+            ReaderOcrEngine.PADDLE -> emptyList()
         }
     }
 
