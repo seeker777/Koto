@@ -43,16 +43,19 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
         withContext(Dispatchers.IO) {
             // r93: the detector decides how the page is read. When it found the text, the
             // text is read inside its boxes and the box IS the block; nothing is grouped.
-            // Otherwise the whole page is read in tiles and grouped as it always was.
+            // The boxes are not trusted to be complete, though: a bubble the detector missed
+            // would never be read at all, so the whole page is read in tiles as well and only
+            // the text outside every detected box is added from that pass. With no detections
+            // the tile pass alone runs, exactly as it always did.
             val detectedRegions = bubbleDetector?.let { detector ->
                 runCatching { detector.regions(bitmap) }.getOrDefault(emptyList())
             } ?: emptyList()
             val textRegions = detectedRegions.filterNot { it.isBubble }.map { it.box }
                 .takeIf { it.size <= MAX_BOXES_PER_PAGE } ?: emptyList()
-            if (textRegions.isNotEmpty()) {
-                val blocks = readBoxes(bitmap, textRegions, source, priority)
-                TranslateStore.record("ocr per box regions=${textRegions.size} blocks=${blocks.size}")
-                return@withContext blocks
+            val boxBlocks = if (textRegions.isNotEmpty()) {
+                readBoxes(bitmap, textRegions, source, priority)
+            } else {
+                emptyList()
             }
             val tiles = planTiles(bitmap.width, bitmap.height)
             // A tall strip is several tiles. Reading them one after another put the whole page's
@@ -122,7 +125,7 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                     }
                 }.awaitAll()
             }
-            if (!anySucceeded.get()) {
+            if (!anySucceeded.get() && boxBlocks.isEmpty()) {
                 throw lastError.get() ?: IllegalStateException("could not read this page")
             }
             val collected = results.flatten()
@@ -132,9 +135,27 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                 val cleaned = TranslateTextCleanup.cleanSource(block.original)
                 if (cleaned.isBlank()) null else block.copy(original = cleaned)
             }
-            val grouped = groupBubbles(readable, detectedRegions)
-            if (grouped.size != readable.size) {
-                TranslateStore.record("merged ${readable.size}->${grouped.size} bubbles")
+            // r93: the tile pass only fills the gaps. A tile block whose centre sits inside a
+            // detected box is text the per-box pass already read, so it is dropped here.
+            val missed = if (textRegions.isEmpty()) {
+                readable
+            } else {
+                readable.filter { block ->
+                    val cx = (block.left + block.right) / 2f
+                    val cy = (block.top + block.bottom) / 2f
+                    textRegions.none { cx >= it.left && cx <= it.right && cy >= it.top && cy <= it.bottom }
+                }
+            }
+            val grouped = groupBubbles(missed, detectedRegions)
+            if (boxBlocks.isNotEmpty()) {
+                TranslateStore.record(
+                    "ocr per box regions=${textRegions.size} blocks=${boxBlocks.size} " +
+                        "tile missed=${grouped.size}",
+                )
+                return@withContext boxBlocks + grouped
+            }
+            if (grouped.size != missed.size) {
+                TranslateStore.record("merged ${missed.size}->${grouped.size} bubbles")
             }
             grouped
         }
@@ -176,6 +197,15 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                             read.joinToString(" ") { it.original }.replace(Regex("\\s+"), " ").trim(),
                         )
                         if (text.isBlank()) return@withPermit emptyList()
+                        // r93: the box is the bubble, the text is laid out in the box the OCR
+                        // actually read, mapped back out of the crop. Fitting the text to the
+                        // whole bubble left the Arabic small inside a bubble-sized patch.
+                        val spanX = box.right - box.left
+                        val spanY = box.bottom - box.top
+                        val textLeft = (box.left + read.minOf { it.left } * spanX).coerceIn(box.left, box.right)
+                        val textTop = (box.top + read.minOf { it.top } * spanY).coerceIn(box.top, box.bottom)
+                        val textRight = (box.left + read.maxOf { it.right } * spanX).coerceIn(box.left, box.right)
+                        val textBottom = (box.top + read.maxOf { it.bottom } * spanY).coerceIn(box.top, box.bottom)
                         // Line measurements came back normalised to the crop; the page needs them.
                         val lineHeight = read.map { it.lineHeight * height / pageHeight }
                             .filter { it > 0f }.minOrNull() ?: 0f
@@ -183,10 +213,10 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                             TranslateBlock(
                                 original = text,
                                 translated = "",
-                                left = box.left,
-                                top = box.top,
-                                right = box.right,
-                                bottom = box.bottom,
+                                left = if (textRight > textLeft) textLeft else box.left,
+                                top = if (textBottom > textTop) textTop else box.top,
+                                right = if (textRight > textLeft) textRight else box.right,
+                                bottom = if (textBottom > textTop) textBottom else box.bottom,
                                 lineHeight = lineHeight,
                                 lineGap = 0f,
                                 bubbleLeft = box.left,
