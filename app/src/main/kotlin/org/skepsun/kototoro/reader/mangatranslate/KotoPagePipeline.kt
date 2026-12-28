@@ -9,19 +9,23 @@ import org.skepsun.kototoro.core.prefs.AppSettings
 import org.skepsun.kototoro.reader.translate.domain.ReaderPageTranslationProcessor
 
 /**
+ * r93: the pieces the runner needs from the app graph: the ported page processor and the
+ * settings object its pipeline reads.
+ */
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface KotoPagePipelineEntryPoint {
+    fun pageTranslationProcessor(): ReaderPageTranslationProcessor
+    fun appSettings(): AppSettings
+}
+
+/**
  * r93: gives the runner the ported page processor, which is a singleton in the app graph.
  *
  * The processor is built by Hilt (its engines, caches and settings all come from there), so the
  * runner reaches it through an entry point rather than constructing a second copy.
  */
 internal object KotoPagePipeline {
-
-    @EntryPoint
-    @InstallIn(SingletonComponent::class)
-    interface EntryPoint {
-        fun pageTranslationProcessor(): ReaderPageTranslationProcessor
-        fun appSettings(): AppSettings
-    }
 
     @Volatile
     private var cachedProcessor: ReaderPageTranslationProcessor? = null
@@ -37,8 +41,8 @@ internal object KotoPagePipeline {
         entryPoint(context).appSettings()
     }.getOrNull()?.also { cachedSettings = it }
 
-    private fun entryPoint(context: Context): EntryPoint = EntryPointAccessors.fromApplication(
+    private fun entryPoint(context: Context): KotoPagePipelineEntryPoint = EntryPointAccessors.fromApplication(
         context.applicationContext,
-        EntryPoint::class.java,
+        KotoPagePipelineEntryPoint::class.java,
     )
 }
