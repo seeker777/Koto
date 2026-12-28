@@ -171,16 +171,29 @@ object BubbleGrouping {
      * group is a candidate and the closest one wins: comparing only with the
      * last group meant a neighbouring bubble or a sound effect whose top
      * fell between one bubble's two halves kept those halves apart forever.
+     *
+     * r89: when [bubbleOf] answers, the detected bubble is the boundary. Two items
+     * inside the same detected bubble join on the bubble's own spacing; two items in
+     * different bubbles never join, however close their lettering sits; an item
+     * inside no bubble (narration, a sound effect) is judged exactly as before.
+     * With no detection at all [bubbleOf] is null and this is the old rule untouched.
      */
-    fun <T> group(items: List<T>, boxOf: (T) -> Box): List<List<T>> {
+    fun <T> group(
+        items: List<T>,
+        boxOf: (T) -> Box,
+        bubbleOf: ((T) -> Int)? = null,
+    ): List<List<T>> {
         val groups = ArrayList<MutableList<T>>()
         for (item in items) {
             val box = boxOf(item)
+            val mine = bubbleOf?.invoke(item) ?: -1
             var best: MutableList<T>? = null
             var bestGap = Float.MAX_VALUE
             for (candidate in groups) {
                 val last = boxOf(candidate.last())
-                if (!sameBubble(last, box)) continue
+                if (bubbleOf != null && (bubbleOf.invoke(candidate.last()) != mine)) continue
+                val joins = if (mine >= 0) insideBubble(last, box) else sameBubble(last, box)
+                if (!joins) continue
                 val gap = box.top - last.bottom
                 if (gap < bestGap) {
                     bestGap = gap
@@ -190,5 +203,19 @@ object BubbleGrouping {
             if (best != null) best.add(item) else groups.add(mutableListOf(item))
         }
         return groups
+    }
+
+    /**
+     * Two text boxes inside one detected bubble: the bubble says they are one bubble,
+     * so only a jump too big for any lettering splits them, and only a real side-by-side
+     * layout keeps them apart.
+     */
+    private fun insideBubble(above: Box, below: Box): Boolean {
+        val gap = below.top - above.bottom
+        val overlap = minOf(above.right, below.right) - maxOf(above.left, below.left)
+        val narrower = minOf(above.right - above.left, below.right - below.left)
+        if (narrower <= 0f || overlap <= 0f) return false
+        val line = minOf(above.lineHeight, below.lineHeight).takeIf { it > 0f } ?: 0.02f
+        return gap <= line * 3f && overlap / narrower > 0.2f
     }
 }

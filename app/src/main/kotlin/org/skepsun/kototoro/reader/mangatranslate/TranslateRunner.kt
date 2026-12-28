@@ -153,6 +153,18 @@ object TranslateRunner {
     @Volatile
     private var appContext: Context? = null
 
+    /**
+     * r89: the bubble detector, built the first time a page is read and reused after.
+     * It answers an empty list on any failure, which is the old geometry-only grouping.
+     */
+    @Volatile
+    private var bubbleDetector: BubbleDetector? = null
+
+    private fun detectorFor(context: Context): BubbleDetector =
+        bubbleDetector ?: synchronized(this) {
+            bubbleDetector ?: BubbleDetector(context.applicationContext).also { bubbleDetector = it }
+        }
+
     private fun cache(context: Context): TranslateCache {
         appContext = context.applicationContext
         cache?.let { return it }
@@ -481,6 +493,7 @@ object TranslateRunner {
             val canvas = Canvas(crop)
             canvas.drawBitmap(bitmapA, 0f, -(heightA - up).toFloat(), null)
             canvas.drawBitmap(bitmapB, 0f, up.toFloat(), null)
+            engine.bubbleDetector = detectorFor(context)
             engine.read(crop, TranslateSettings.sourceLanguage(context))
         } finally {
             if (!crop.isRecycled) crop.recycle()
@@ -1396,6 +1409,7 @@ object TranslateRunner {
                 bitmap = page_
                 val rawBlocks = reuseBlocks ?: run {
                     val ocrStarted = System.currentTimeMillis()
+                    engine.bubbleDetector = detectorFor(context)
                     val read = engine.read(page_, TranslateSettings.sourceLanguage(context), priority = !queued)
                     ocrMs += System.currentTimeMillis() - ocrStarted
                     read

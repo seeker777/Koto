@@ -91,7 +91,7 @@ android {
 		// Phase E: targetSdk 37. Large-screen orientation locks are skipped in
 		// ScreenOrientationHelper to match Android 17 behavior.
 		targetSdk = 37
-		versionCode = 1414
+		versionCode = 1415
 		versionName = '2.7.4'
 		manifestPlaceholders = [
 			appClassName: 'org.skepsun.kototoro.KototoroApp'
@@ -180,7 +180,8 @@ android {
 	packaging {
 		jniLibs {
 			useLegacyPackaging = true
-			excludes += ['**/libonnxruntime.so', '**/libopencv_java4.so', '**/libtranslate_jni.so', '**/libmlkit_google_ocr_pipeline.so', '**/libdjl_tokenizer.so', '**/liblanguage_id_l2c_jni.so', '**/libonnxruntime4j_jni.so']
+			// r89: libonnxruntime is packaged now: the bubble detector runs on it.
+			excludes += ['**/libopencv_java4.so', '**/libtranslate_jni.so', '**/libmlkit_google_ocr_pipeline.so', '**/libdjl_tokenizer.so', '**/liblanguage_id_l2c_jni.so']
 			pickFirsts += [
 				'lib/arm64-v8a/libquickjs.so',
 				'lib/armeabi-v7a/libquickjs.so',
@@ -492,6 +493,7 @@ dependencies {
 	implementation libs.reorderable
 
 	coreLibraryDesugaring libs.desugar.jdk.libs
+	implementation libs.onnxruntime.android
 	implementation libs.kotlin.stdlib
 	implementation libs.kotlinx.coroutines.android
 	implementation libs.kotlinx.coroutines.guava

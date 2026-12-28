@@ -20,6 +20,13 @@ import kotlin.math.roundToInt
  */
 class PageTranslationEngine(private val ocr: OcrEngine) {
 
+    /**
+     * r89: set by the runner once it has a context. Null (never set, or the model could
+     * not load) keeps the geometry-only grouping this engine has always used.
+     */
+    @Volatile
+    var bubbleDetector: BubbleDetector? = null
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -39,7 +46,12 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             // OCR on one thread; two at a time halves that without piling up bitmaps.
             val lastError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             val anySucceeded = java.util.concurrent.atomic.AtomicBoolean(false)
-            val results = coroutineScope {
+            val (results, detectedBubbles) = coroutineScope {
+                // r89: the page's bubbles are read beside its text, on the same image,
+                // so detection costs wall time only where OCR is already waiting.
+                val bubblesDeferred = bubbleDetector?.let { detector ->
+                    async(Dispatchers.Default) { detector.bubbles(bitmap) }
+                }
                 tiles.map { tile ->
                     async {
                         tilePermits.withPermit {
@@ -100,7 +112,12 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                             }
                         }
                     }
-                }.awaitAll()
+                }.awaitAll().let { tilesRead ->
+                    val bubbles = bubblesDeferred?.let {
+                        runCatching { it.await() }.getOrDefault(emptyList())
+                    } ?: emptyList()
+                    tilesRead to bubbles
+                }
             }
             if (!anySucceeded.get()) {
                 throw lastError.get() ?: IllegalStateException("could not read this page")
@@ -112,7 +129,7 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                 val cleaned = TranslateTextCleanup.cleanSource(block.original)
                 if (cleaned.isBlank()) null else block.copy(original = cleaned)
             }
-            val grouped = groupBubbles(readable)
+            val grouped = groupBubbles(readable, detectedBubbles)
             if (grouped.size != readable.size) {
                 TranslateStore.record("merged ${readable.size}->${grouped.size} bubbles")
             }
@@ -128,15 +145,29 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
      * followed by a capital, which in all-caps lettering is every bubble
      * holding two sentences, so in practice it never joined anything.
      */
-    fun groupBubbles(blocks: List<TranslateBlock>): List<TranslateBlock> {
+    fun groupBubbles(
+        blocks: List<TranslateBlock>,
+        bubbles: List<BubbleGrouping.Box> = emptyList(),
+    ): List<TranslateBlock> {
         if (blocks.size <= 1) return blocks
         val ordered = MangaReadingOrder.order(blocks)
-        val groups = BubbleGrouping.group(ordered) { block ->
-            BubbleGrouping.Box(
-                block.left, block.top, block.right, block.bottom,
-                block.lineHeight, block.lineGap,
-            )
+        // r89: which detected bubble a block sits in, by its centre; -1 outside every
+        // bubble (narration, sound effects), which keeps the old rule for those.
+        val bubbleOf: ((TranslateBlock) -> Int)? = if (bubbles.isEmpty()) null else { block ->
+            val cx = (block.left + block.right) / 2f
+            val cy = (block.top + block.bottom) / 2f
+            bubbles.indexOfFirst { cx >= it.left && cx <= it.right && cy >= it.top && cy <= it.bottom }
         }
+        val groups = BubbleGrouping.group(
+            ordered,
+            { block ->
+                BubbleGrouping.Box(
+                    block.left, block.top, block.right, block.bottom,
+                    block.lineHeight, block.lineGap,
+                )
+            },
+            bubbleOf,
+        )
         return groups.map { group ->
             if (group.size == 1) {
                 group[0]
