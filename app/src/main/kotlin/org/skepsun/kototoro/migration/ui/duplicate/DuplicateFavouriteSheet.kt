@@ -38,7 +38,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.compose.AsyncImage
 import org.skepsun.kototoro.R
-import org.skepsun.kototoro.core.model.ContentSource
+import org.skepsun.kototoro.parsers.model.ContentSource
 import org.skepsun.kototoro.core.model.chaptersCount
 import org.skepsun.kototoro.core.ui.compose.TvModalBottomSheet
 import org.skepsun.kototoro.core.model.getTitle
