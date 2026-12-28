@@ -35,6 +35,8 @@ object TranslateStore {
             trail.addLast(line)
             while (trail.size > 24) trail.removeFirst()
         }
+        // r94: the same line goes to disk, so a crash leaves the last stage behind.
+        KotoPipelineLog.append(line)
     }
 
     /**
@@ -53,7 +55,10 @@ object TranslateStore {
     fun trailText(): String {
         val head = synchronized(trail) { trail.joinToString("\n") }
         val body = timingText()
-        return if (body.isEmpty()) head else head + "\n\n" + body
+        val onDisk = KotoPipelineLog.read()
+        val tail = if (onDisk.isEmpty()) "" else "\n\n--- pipeline log (survives a restart) ---\n" + onDisk
+        val inMemory = if (body.isEmpty()) head else head + "\n\n" + body
+        return inMemory + tail
     }
 
     private const val TIMING_LINES = 60

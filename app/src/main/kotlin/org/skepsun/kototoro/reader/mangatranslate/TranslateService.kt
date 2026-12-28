@@ -31,6 +31,9 @@ class TranslateService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // r94: the stage trail goes to disk and an uncaught exception is written down, so the
+        // next restart leaves a record of the stage it died in.
+        KotoPipelineLog.install(this)
         startInForeground(0, 0)
         acquireWakeLock()
         if (watch == null) {
