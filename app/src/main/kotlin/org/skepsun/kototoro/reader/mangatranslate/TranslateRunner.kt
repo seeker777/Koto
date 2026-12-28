@@ -2193,8 +2193,13 @@ object TranslateRunner {
         }
         KotoPipelineTrace.stage(page.id, "start", "mode=$mode uri=${sourceUri.scheme}")
         var drawn = false
+        // r94: one pass per page, the way the old build did it - read, group, translate and draw
+        // once. The free pass used to be drawn first as a preview and then replaced by the AI
+        // pass, which cost a detector run and a free-engine call per page and left a window
+        // where the page could be read twice.
+        val useAi = config != null && mode != TranslateEngine.FAST
         try {
-            if (mode != TranslateEngine.AI) {
+            if (!useAi) {
                 KotoTranslationBridge.translate = { texts, src, tgt ->
                     val blocks = texts.map { TranslateBlock(it, "", 0f, 0f, 1f, 1f) }
                     engine.translateBlocks(blocks, src, tgt, session, page.id)
@@ -2206,7 +2211,7 @@ object TranslateRunner {
                     "fast",
                 ) || drawn
             }
-            if (config != null) {
+            if (useAi && config != null) {
                 val previous = previousContext(
                     context, page, config, TranslateSettings.isOverlayBackground(context),
                 )
