@@ -2202,8 +2202,23 @@ object TranslateRunner {
             if (!useAi) {
                 KotoTranslationBridge.translate = { texts, src, tgt ->
                     val blocks = texts.map { TranslateBlock(it, "", 0f, 0f, 1f, 1f) }
-                    engine.translateBlocks(blocks, src, tgt, session, page.id)
-                        .associate { it.original to it.translated }
+                    val answers = engine.translateBlocks(blocks, src, tgt, session, page.id)
+                    // r94: the free engine answers with its own cleaned text, which is not always
+                    // the string the processor asked about, so the map is keyed by the text we
+                    // were given. Keying it by the engine's copy left every bubble unmatched and
+                    // the page was reported as "drew nothing".
+                    val byCleaned = answers.associateBy {
+                        TranslateTextCleanup.cleanSource(it.original).trim()
+                    }
+                    val mapped = texts.mapNotNull { text ->
+                        val answer = byCleaned[TranslateTextCleanup.cleanSource(text).trim()]
+                            ?.translated?.trim().orEmpty()
+                        if (answer.isBlank()) null else text to answer
+                    }.toMap()
+                    TranslateStore.record(
+                        "ported free answers=${mapped.size}/${texts.size} engine=${answers.size}",
+                    )
+                    mapped
                 }
                 drawn = drawPortedPage(
                     context, processor, page, sourceUri, state, pinned, stamp,
