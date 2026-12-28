@@ -323,6 +323,10 @@
 			android:name="org.skepsun.kototoro.reader.ui.colorfilter.ColorFilterConfigActivity"
 			android:label="@string/color_correction" />
 		<activity
+			android:name="org.skepsun.kototoro.settings.TranslationSettingsActivity"
+			android:exported="false"
+			android:label="@string/reader_translation_enabled" />
+		<activity
 			android:name="org.skepsun.kototoro.scrobbling.common.ui.config.ScrobblerConfigActivity"
 			android:exported="true"
 			android:label="@string/settings"

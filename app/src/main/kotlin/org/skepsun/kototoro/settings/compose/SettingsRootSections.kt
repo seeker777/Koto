@@ -42,7 +42,7 @@ fun buildSettingsRootSections(
                     context.startActivity(
                         android.content.Intent(
                             context,
-                            org.skepsun.kototoro.reader.mangatranslate.TranslateSettingsActivity::class.java,
+                            org.skepsun.kototoro.settings.TranslationSettingsActivity::class.java,
                         ),
                     )
                 },
