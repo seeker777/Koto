@@ -610,15 +610,15 @@ dependencies {
 	// NanoHTTPD 仍被 TVBox/JSON 源蜘蛛运行时（VideoLocalCacheProxy）使用。
 	implementation libs.nanohttpd
 	// r35's translation engine needs its models and runtimes back.
-	implementation libs.mlkit.text.recognition
-	implementation libs.mlkit.text.recognition.japanese
-	implementation libs.mlkit.text.recognition.chinese
-	implementation libs.mlkit.text.recognition.korean
-	implementation libs.mlkit.translate
-	implementation libs.mlkit.language.id
-	implementation libs.onnxruntime.android
-	implementation libs.opencv.android
-	implementation libs.djl.tokenizers
+	implementation 'com.google.mlkit:text-recognition:16.0.1'
+	implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'
+	implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+	implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
+	implementation 'com.google.mlkit:translate:17.0.3'
+	implementation 'com.google.mlkit:language-id:17.0.6'
+	implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.24.3'
+	implementation 'org.opencv:opencv:4.12.0'
+	implementation 'ai.djl.huggingface:tokenizers:0.38.0'
 	implementation libs.cryptography.core
 	implementation libs.cryptography.provider.optimal
 
