@@ -191,8 +191,12 @@ object BubbleGrouping {
             var bestGap = Float.MAX_VALUE
             for (candidate in groups) {
                 val last = boxOf(candidate.last())
-                if (bubbleOf != null && (bubbleOf.invoke(candidate.last()) != mine)) continue
-                val joins = if (mine >= 0) insideBubble(last, box) else sameBubble(last, box)
+                val theirs = bubbleOf?.invoke(candidate.last()) ?: -1
+                // r90: a wall only between two different detected bubbles. A block inside
+                // a bubble and one outside every bubble (narration, or a line a tight box
+                // clips) falls back to the geometry rule instead of being split for ever.
+                if (mine >= 0 && theirs >= 0 && theirs != mine) continue
+                val joins = if (mine >= 0 && theirs == mine) insideBubble(last, box) else sameBubble(last, box)
                 if (!joins) continue
                 val gap = box.top - last.bottom
                 if (gap < bestGap) {

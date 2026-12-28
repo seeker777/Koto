@@ -41,6 +41,8 @@ object TranslateRenderer {
         val lastRight: Int,
         val lastBottom: Int,
         val lastTextSize: Float,
+        /** r90: the colour the last block was filled with, so a dark bubble reads from the log. */
+        val lastFill: Int = 0,
     )
 
     private class Group(val rect: RectF, val blocks: MutableList<TranslateBlock>) {
@@ -144,6 +146,7 @@ object TranslateRenderer {
                 )
             }
         }
+        var lastFill = 0
         var lastLeft = 0
         var lastTop = 0
         var lastRight = 0
@@ -164,6 +167,7 @@ object TranslateRenderer {
             lastRight = item.right.toInt()
             lastBottom = item.bottom.toInt()
             lastSize = item.size
+            lastFill = item.fillColor
         }
         return output to Report(
             pageWidth = output.width,
@@ -175,6 +179,7 @@ object TranslateRenderer {
             lastRight = lastRight,
             lastBottom = lastBottom,
             lastTextSize = lastSize,
+            lastFill = lastFill,
         )
     }
 

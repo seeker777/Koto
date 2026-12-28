@@ -20,6 +20,9 @@ import kotlin.math.roundToInt
  */
 class PageTranslationEngine(private val ocr: OcrEngine) {
 
+    /** r90: how far a detected box is grown before a block is called inside it. */
+    private val BUBBLE_SLACK = 0.04f
+
     /**
      * r89: set by the runner once it has a context. Null (never set, or the model could
      * not load) keeps the geometry-only grouping this engine has always used.
@@ -156,7 +159,14 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
         val bubbleOf: ((TranslateBlock) -> Int)? = if (bubbles.isEmpty()) null else { block ->
             val cx = (block.left + block.right) / 2f
             val cy = (block.top + block.bottom) / 2f
-            bubbles.indexOfFirst { cx >= it.left && cx <= it.right && cy >= it.top && cy <= it.bottom }
+            bubbles.indexOfFirst { bubble ->
+                // r90: the box is grown by 4% before the test, so a line sitting on the
+                // bubble's rim counts as inside instead of being orphaned by a pixel.
+                val slackX = (bubble.right - bubble.left) * BUBBLE_SLACK
+                val slackY = (bubble.bottom - bubble.top) * BUBBLE_SLACK
+                cx >= bubble.left - slackX && cx <= bubble.right + slackX &&
+                    cy >= bubble.top - slackY && cy <= bubble.bottom + slackY
+            }
         }
         val groups = BubbleGrouping.group(
             ordered,
@@ -172,13 +182,17 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             if (group.size == 1) {
                 group[0]
             } else {
+                // r90: a group that sits inside a detected bubble keeps its box inside that
+                // bubble, so the renderer's colour ring never reaches the art around it and
+                // a white bubble stays white.
+                val host = bubbleOf?.invoke(group[0])?.let { bubbles.getOrNull(it) }
                 TranslateBlock(
                     original = group.joinToString(" ") { it.original }.replace(Regex("\\s+"), " ").trim(),
                     translated = "",
-                    left = group.minOf { it.left },
-                    top = group.minOf { it.top },
-                    right = group.maxOf { it.right },
-                    bottom = group.maxOf { it.bottom },
+                    left = maxOf(group.minOf { it.left }, host?.left ?: 0f),
+                    top = maxOf(group.minOf { it.top }, host?.top ?: 0f),
+                    right = minOf(group.maxOf { it.right }, host?.right ?: 1f),
+                    bottom = minOf(group.maxOf { it.bottom }, host?.bottom ?: 1f),
                     lineHeight = group.map { it.lineHeight }.filter { it > 0f }.minOrNull() ?: 0f,
                     lineGap = group.maxOf { it.lineGap },
                 )

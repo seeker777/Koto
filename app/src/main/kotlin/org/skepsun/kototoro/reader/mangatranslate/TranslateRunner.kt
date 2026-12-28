@@ -1565,7 +1565,8 @@ object TranslateRunner {
         TranslateStore.record(
             "render page=$pageId $tag ${report.pageWidth}x${report.pageHeight} " +
                 "drawn=${report.drawn}/${report.total} size=${report.lastTextSize.roundToInt()} " +
-                "rect=${report.lastLeft},${report.lastTop},${report.lastRight},${report.lastBottom}",
+                "rect=${report.lastLeft},${report.lastTop},${report.lastRight},${report.lastBottom} " +
+                "fill=#%06X".format(report.lastFill and 0xFFFFFF),
         )
         val uri = store.write(key, blocks, rendered, pinned, style)
         if (rendered !== source) rendered.recycle()
