@@ -891,6 +891,10 @@ internal object TranslateTextCleanup {
                     lower in SFX -> SFX.getValue(lower)
                     lower in GLOSSARY -> GLOSSARY.getValue(lower)
                     fuzzyGlossary(lower) != null -> fuzzyGlossary(lower)!!
+                    // r92: a designation the source itself carries (SS, SSS, S-RANK, D)
+                    // is the author's lettering, not a garble the model invented. Without
+                    // this, "رتبة SS" lost its SS and came out as a bare "رتبة".
+                    lower in sourceWords -> token
                     isGarbledLatin(token) -> ""
                     else -> token
                 }

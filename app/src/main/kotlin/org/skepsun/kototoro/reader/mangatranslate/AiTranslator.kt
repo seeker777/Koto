@@ -185,7 +185,13 @@ class AiTranslator {
             "- The bracketed word before a line is where that bubble sits on the page " +
             "(top-right, centre, bottom-left). Use it only to follow the order of the " +
             "exchange; never translate it and never output it.\n" +
-            "- Arabic script only, except numbers and symbols. No line breaks inside an " +
+            "- Ranks, tiers and levels: the Arabic word plus the designation exactly as " +
+            "written, unchanged and in Latin. SSS, SS, S, A, B, C, D and any other tier " +
+            "become رتبة SSS, رتبة SS, رتبة S, رتبة A and so on. A label that is only a " +
+            "designation and nothing else is a rank: answer رتبة plus that designation. " +
+            "Names, codes and serials keep their Latin form too; everything else is Arabic.\n" +
+            "- Arabic script only, except numbers, symbols and the designations above. No " +
+            "line breaks inside an " +
             "item. Never return an empty item.\n" +
             "Answer with a JSON array only: exactly ${texts.size} objects, one per line, " +
             "like [{\"i\":1,\"t\":\"...\"}], where i is the line number and t its " +

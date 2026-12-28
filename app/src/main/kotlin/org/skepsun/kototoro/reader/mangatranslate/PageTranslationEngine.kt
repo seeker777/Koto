@@ -41,17 +41,25 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
     /** Reads the page and returns its bubbles with the original text only. */
     suspend fun read(bitmap: Bitmap, source: String, priority: Boolean = false): List<TranslateBlock> =
         withContext(Dispatchers.IO) {
+            // r93: the detector decides how the page is read. When it found the text, the
+            // text is read inside its boxes and the box IS the block; nothing is grouped.
+            // Otherwise the whole page is read in tiles and grouped as it always was.
+            val detectedRegions = bubbleDetector?.let { detector ->
+                runCatching { detector.regions(bitmap) }.getOrDefault(emptyList())
+            } ?: emptyList()
+            val textRegions = detectedRegions.filterNot { it.isBubble }.map { it.box }
+                .takeIf { it.size <= MAX_BOXES_PER_PAGE } ?: emptyList()
+            if (textRegions.isNotEmpty()) {
+                val blocks = readBoxes(bitmap, textRegions, source, priority)
+                TranslateStore.record("ocr per box regions=${textRegions.size} blocks=${blocks.size}")
+                return@withContext blocks
+            }
             val tiles = planTiles(bitmap.width, bitmap.height)
             // A tall strip is several tiles. Reading them one after another put the whole page's
             // OCR on one thread; two at a time halves that without piling up bitmaps.
             val lastError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             val anySucceeded = java.util.concurrent.atomic.AtomicBoolean(false)
-            val (results, detectedRegions) = coroutineScope {
-                // r89: the page's bubbles are read beside its text, on the same image,
-                // so detection costs wall time only where OCR is already waiting.
-                val bubblesDeferred = bubbleDetector?.let { detector ->
-                    async(Dispatchers.Default) { detector.regions(bitmap) }
-                }
+            val results = coroutineScope {
                 tiles.map { tile ->
                     async {
                         tilePermits.withPermit {
@@ -112,12 +120,7 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                             }
                         }
                     }
-                }.awaitAll().let { tilesRead ->
-                    val regions = bubblesDeferred?.let {
-                        runCatching { it.await() }.getOrDefault(emptyList())
-                    } ?: emptyList()
-                    tilesRead to regions
-                }
+                }.awaitAll()
             }
             if (!anySucceeded.get()) {
                 throw lastError.get() ?: IllegalStateException("could not read this page")
@@ -135,6 +138,70 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             }
             grouped
         }
+
+    /**
+     * r93: one detected text box, one block. The box is cropped and handed to the OCR on its
+     * own, so two labels that sit close together are two boxes and can never become one block,
+     * and a label split across two OCR lines is one block by construction. The block keeps the
+     * box it came from, which is also what the renderer paints.
+     */
+    private suspend fun readBoxes(
+        page: Bitmap,
+        boxes: List<BubbleGrouping.Box>,
+        source: String,
+        priority: Boolean,
+    ): List<TranslateBlock> = coroutineScope {
+        val pageWidth = page.width.toFloat()
+        val pageHeight = page.height.toFloat()
+        boxes.map { box ->
+            async {
+                tilePermits.withPermit {
+                    val left = (box.left * pageWidth).toInt().coerceIn(0, page.width - 1)
+                    val top = (box.top * pageHeight).toInt().coerceIn(0, page.height - 1)
+                    val right = (box.right * pageWidth).toInt().coerceIn(left + 1, page.width)
+                    val bottom = (box.bottom * pageHeight).toInt().coerceIn(top + 1, page.height)
+                    val width = right - left
+                    val height = bottom - top
+                    if (width < MIN_BOX_SIDE || height < MIN_BOX_SIDE) return@withPermit emptyList()
+                    val crop = try {
+                        Bitmap.createBitmap(page, left, top, width, height)
+                    } catch (e: Exception) {
+                        return@withPermit emptyList()
+                    }
+                    try {
+                        val read = ocr.read(crop, source, priority)
+                        // The same cleanup the whole-page path gives every block: garble
+                        // repaired and watermark-only text dropped before anything sees it.
+                        val text = TranslateTextCleanup.cleanSource(
+                            read.joinToString(" ") { it.original }.replace(Regex("\\s+"), " ").trim(),
+                        )
+                        if (text.isBlank()) return@withPermit emptyList()
+                        // Line measurements came back normalised to the crop; the page needs them.
+                        val lineHeight = read.map { it.lineHeight * height / pageHeight }
+                            .filter { it > 0f }.minOrNull() ?: 0f
+                        listOf(
+                            TranslateBlock(
+                                original = text,
+                                translated = "",
+                                left = box.left,
+                                top = box.top,
+                                right = box.right,
+                                bottom = box.bottom,
+                                lineHeight = lineHeight,
+                                lineGap = 0f,
+                                bubbleLeft = box.left,
+                                bubbleTop = box.top,
+                                bubbleRight = box.right,
+                                bubbleBottom = box.bottom,
+                            ),
+                        )
+                    } finally {
+                        if (!crop.isRecycled) crop.recycle()
+                    }
+                }
+            }
+        }.awaitAll().flatten()
+    }
 
     /**
      * Joins the halves of a bubble a tile seam cut in two, and anything the
