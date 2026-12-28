@@ -43,13 +43,8 @@ import org.skepsun.kototoro.parsers.util.runCatchingCancellable
 import org.skepsun.kototoro.core.util.ext.toMimeTypeOrNull
 import org.skepsun.kototoro.local.data.LocalStorageCache
 import org.skepsun.kototoro.local.data.PageCache
-import org.skepsun.kototoro.reader.translate.data.OnnxModelCategory
-import org.skepsun.kototoro.reader.translate.data.OnnxOfficialModelCatalog
 import org.skepsun.kototoro.parsers.model.ContentPage
 import org.skepsun.kototoro.reader.translate.data.ReaderTranslationTextCache
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.TranslatorOptions
 import org.skepsun.kototoro.core.util.ext.awaitCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -90,6 +85,12 @@ class ReaderPageTranslationProcessor @Inject constructor(
 ) {
 
     private val processingSemaphore = Semaphore(MAX_PARALLEL_TRANSLATION_PAGES)
+
+    private val pageStateLock = Any()
+    private val renderedSourceMap = LruCache<String, String>(512)
+    private val editingPages = LruCache<Long, EditableTranslationPage>(24)
+    private val viewedRenderKeys = LruCache<Long, String>(128)
+    private val bubbleEdits = context.getSharedPreferences("reader_bubble_edits", Context.MODE_PRIVATE)
 
     internal suspend fun editableBubbleTexts(pageId: Long): List<String> {
         val key = viewedRenderKeys[pageId] ?: return emptyList()

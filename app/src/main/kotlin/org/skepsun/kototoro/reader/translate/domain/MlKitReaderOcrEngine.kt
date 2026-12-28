@@ -6,9 +6,7 @@ import android.graphics.Rect
 import android.util.Log
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.TextRecognizer
-import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import org.skepsun.kototoro.core.LocalizedAppContext
@@ -137,14 +135,11 @@ class MlKitReaderOcrEngine @Inject constructor(
         }
     }
 
-    // The Latin recognizer reads Hangul as Latin garbage (#688), so every CJK source needs its own script model.
+    // The Latin recognizer reads Hangul as Latin garbage (#688), so Korean keeps its own script
+    // model. r93: this build bundles the Latin and Korean models only; a Japanese or Chinese
+    // source falls back to the Latin model rather than dragging two more recognizers into the APK.
     private fun recognizerFor(sourceLang: String): TextRecognizer = when (sourceLang) {
-        "ja" -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
         "ko" -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
-        "zh", "zh-cn", "zh-hans", "zh-tw", "zh-hant" -> {
-            TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-        }
-
         else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
