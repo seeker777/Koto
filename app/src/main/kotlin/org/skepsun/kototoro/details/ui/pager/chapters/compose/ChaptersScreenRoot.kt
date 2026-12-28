@@ -258,26 +258,14 @@ fun ChaptersScreenRoot(
                 isBookmarkRemoveAction = selectedItems.isNotEmpty() && selectedItems.all { it.isBookmarked },
                 canPrepareSuperResolution = isImageContent && settings.isReaderSuperResolutionEnabled,
                 canTranslate = rowActions.showTranslate,
-                canCancelTranslation = org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                    .chapterState.value?.running == true,
-                canClearTranslation = selectedIds.any { id ->
-                    org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
-                        .hasTranslation(id)
-                },
+                canCancelTranslation = false,
+                canClearTranslation = false,
                 onTranslate = {
                     viewModel.translateChapters(selectedIds.toSet())
                     selectedItemIds.clear()
                 },
-                onCancelTranslation = {
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.cancelChapter()
-                },
-                onClearTranslation = {
-                    selectedIds.toList().forEach { id ->
-                        org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                            .clearChapter(context, id)
-                    }
-                    selectedItemIds.clear()
-                },
+                onCancelTranslation = { },
+                onClearTranslation = { selectedItemIds.clear() },
                 onClearSelection = { selectedItemIds.clear() },
                 onSelectAll = {
                     selectedItemIds.clear()
@@ -307,55 +295,10 @@ fun ChaptersScreenRoot(
         onSelectionStateChange(selectionState)
     }
 
-        val translationStatus by org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
-            .flow.collectAsStateWithLifecycle(initialValue = emptyMap())
-        LaunchedEffect(collapsedChapters.size) {
-            val chapterIds = collapsedChapters.filterIsInstance<ChapterListItem>()
-                .map { it.chapter.id }
-            org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
-                .prime(context, chapterIds)
-            // A chapter whose pages are all translated already counts as translated, and one
-            // that is half done says so, without translating anything again.
-            org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
-                .reconcile(context, chapterIds)
-            viewModel.rebuildTranslationMarks(chapterIds)
-            // A chapter whose translation was interrupted resumes from the pages still missing.
-            val pending = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings
-                .pendingChapters(context)
-            if (pending.isNotEmpty()) {
-                val visible = collapsedChapters.filterIsInstance<ChapterListItem>()
-                    .map { it.chapter.id }
-                    .filter { it in pending }
-                if (visible.isNotEmpty()) viewModel.translateChapters(visible)
-            }
-        }
-        val itemsWithTranslation = remember(collapsedChapters, translationStatus) {
-            if (translationStatus.isEmpty()) {
-                collapsedChapters
-            } else {
-                collapsedChapters.map { item ->
-                    if (item !is ChapterListItem) return@map item
-                    val status = translationStatus[item.chapter.id] ?: return@map item
-                    item.copy(
-                        isTranslated = status.state != org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus.State.RUNNING,
-                        translationProgress = if (
-                            status.state != org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus.State.DONE
-                        ) {
-                            status.progress
-                        } else {
-                            null
-                        },
-                    )
-                }
-            }
-        }
         ChaptersScreen(
             requestInitialFocus = requestInitialFocus,
-            items = itemsWithTranslation,
-            onItemClearTranslation = { item ->
-                org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                    .clearChapter(context, item.chapter.id)
-            },
+            items = collapsedChapters,
+            onItemClearTranslation = { },
             isGridView = isGridView,
             isScrollEnabled = isScrollEnabled,
             detailsPaneState = detailsPaneState,

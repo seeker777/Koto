@@ -345,8 +345,6 @@ class DetailsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val translatePageLoader: org.skepsun.kototoro.reader.domain.PageLoader,
     private val translateChaptersLoader: org.skepsun.kototoro.reader.domain.ChaptersLoader,
-    private val translatePageFetcher:
-        org.skepsun.kototoro.reader.mangatranslate.TranslatePageFetcher,
     private val historyRepository: HistoryRepository,
     private val readingRecordRepository: ReadingRecordRepository,
     bookmarksRepository: BookmarksRepository,
@@ -702,140 +700,11 @@ class DetailsViewModel @Inject constructor(
         val url: String? = null,
     )
 
-    override fun translateChapters(chapterIds: Collection<Long>) {
-        val details = mangaDetails.value ?: return
-        val ids = chapterIds.toList()
-        if (ids.isEmpty()) return
-        val ordered = details.allChapters.filter { it.id in ids }.map { it.id }
-        if (ordered.isEmpty()) return
-        // The page lists are read here, while this screen is still alive. The queue itself then
-        // runs on the translator's own scope, so leaving the screen cannot cancel it and the
-        // foreground service it starts is never dropped between two chapters.
-        viewModelScope.launch {
-            translateChaptersLoader.init(details)
-            val batch = ordered.mapNotNull { chapterId ->
-                if (org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus.isDone(chapterId)) {
-                    return@mapNotNull null
-                }
-                val loaded = runCatching {
-                    translateChaptersLoader.loadSingleChapter(chapterId)
-                }.getOrDefault(false)
-                if (!loaded) {
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                        "chapter skipped chapter=$chapterId: could not load",
-                    )
-                    return@mapNotNull null
-                }
-                val pages = runCatching { translateChaptersLoader.getPages(chapterId) }
-                    .getOrDefault(emptyList())
-                if (pages.isEmpty()) {
-                    null
-                } else {
-                    val chapter = details.allChapters.firstOrNull { it.id == chapterId }
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                        .ChapterBatch(
-                            chapterId,
-                            pages,
-                            details.toContent().title,
-                            chapter?.number
-                                ?.takeIf { it > 0f }
-                                ?.let { value ->
-                                    if (value % 1f == 0f) value.toInt().toString() else value.toString()
-                                },
-                            chapter?.title,
-                        )
-                }
-            }
-            if (batch.isEmpty()) return@launch
-            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.translateChapters(
-                context,
-                translatePageLoader,
-                details.id,
-                batch,
-                details.toContent().source,
-                translatePageFetcher,
-            )
-        }
-    }
 
     /**
      * Rebuilds the translated marks of the chapters on screen from the pages already stored, so a
      * chapter translated before the sweep fix shows as translated again without being touched.
      */
-    /**
-     * Packs finished chapters into their one archive each. A chapter that is not packed yet keeps
-     * working from its loose files, so this is a move rather than a prerequisite, and running it
-     * again costs one map lookup per chapter.
-     */
-    private fun packFinishedChapters(chapterIds: Collection<Long>) {
-        val details = mangaDetails.value ?: return
-        val title = details.toContent().title
-        if (title.isBlank()) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val cache = org.skepsun.kototoro.reader.mangatranslate.TranslateCache(context)
-            for (chapterId in chapterIds) {
-                if (!cache.needsPacking(chapterId)) continue
-                val chapter = details.allChapters.firstOrNull { it.id == chapterId } ?: continue
-                val number = chapter.number
-                    .takeIf { it > 0f }
-                    ?.let { value -> if (value % 1f == 0f) value.toInt().toString() else value.toString() }
-                runCatching {
-                    cache.packChapter(title, chapterId, number, chapter.title)
-                }.onSuccess { packed ->
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                        "pack chapter=$chapterId from details loose files removed=$packed",
-                    )
-                }.onFailure { error ->
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                        "pack chapter=$chapterId from details failed: " +
-                            (error.message ?: error::class.java.simpleName),
-                    )
-                }
-            }
-        }
-    }
-
-    override fun rebuildTranslationMarks(chapterIds: Collection<Long>) {
-        if (chapterIds.isEmpty()) return
-        packFinishedChapters(chapterIds)
-        if (org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.isRebuildDone(context)) return
-        val details = mangaDetails.value ?: return
-        val ids = details.allChapters.filter { it.id in chapterIds }.map { it.id }
-        if (ids.isEmpty()) return
-        org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.setRebuildDone(context)
-        viewModelScope.launch {
-            translateChaptersLoader.init(details)
-            // A chapter with no stored page list has nothing to rebuild, and asking the source for
-            // its pages anyway turned one details screen into hundreds of requests.
-            val marks = org.skepsun.kototoro.reader.mangatranslate.TranslateCache(context)
-            for (chapterId in ids) {
-                if (!marks.hasManifest(chapterId)) continue
-                if (org.skepsun.kototoro.reader.mangatranslate.ChapterTranslationStatus
-                        .isDone(chapterId)
-                ) {
-                    continue
-                }
-                try {
-                    val loaded = runCatching {
-                        translateChaptersLoader.loadSingleChapter(chapterId)
-                    }.getOrDefault(false)
-                    if (!loaded) continue
-                    val pages = runCatching { translateChaptersLoader.getPages(chapterId) }
-                        .getOrDefault(emptyList())
-                    if (pages.isEmpty()) continue
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                        .rebuildChapter(context, chapterId, pages.map { it.id })
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                        "rebuild skipped chapter=$chapterId: ${e.message ?: e::class.java.simpleName}",
-                    )
-                }
-            }
-        }
-    }
-
     private fun String?.normalizedImageUrl(): String? {
         val normalized = this?.trim()?.takeIf { it.isNotBlank() } ?: return null
         if (!normalized.startsWith("file://", ignoreCase = true)) {
