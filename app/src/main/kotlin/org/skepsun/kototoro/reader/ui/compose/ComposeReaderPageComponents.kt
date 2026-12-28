@@ -24,9 +24,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.hilt.navigation.compose.hiltViewModel
-import org.skepsun.kototoro.reader.mangatranslate.ReaderPageListHolder
-import org.skepsun.kototoro.reader.mangatranslate.TranslateState
-import org.skepsun.kototoro.reader.mangatranslate.TranslateViewModel
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -119,29 +116,7 @@ internal fun ComposeReaderPage(
     pageAlignment: Alignment? = null,
     modifier: Modifier = Modifier,
 ) {
-    val translateViewModel: TranslateViewModel = hiltViewModel()
-    val translateState = org.skepsun.kototoro.reader.mangatranslate.TranslateStore
-        .flow(page.id)
-        .collectAsStateWithLifecycle()
-    val translatedPageUri = (translateState.value as? TranslateState.Done)?.imageUri
-    LaunchedEffect(page.id, translatedPageUri) {
-        org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-            "draw page=${page.id} " + if (translatedPageUri != null) "trans" else "orig" +
-                " state=${translateState.value::class.simpleName}",
-        )
-    }
-    val translateEnabled = translateViewModel.isEnabled()
-    val translateAuto = translateViewModel.isAuto()
-    LaunchedEffect(page.id, isPageVisible, translateEnabled, translateAuto) {
-        if (translateEnabled && !page.isChapterBreak) {
-            val contentPage = page.toContentPage()
-            translateViewModel.hydrate(contentPage, page.chapterId, page.index)
-            if (isPageVisible && translateAuto) {
-                translateViewModel.request(contentPage)
-                translateViewModel.prefetchNext(ReaderPageListHolder.pages, contentPage)
-            }
-        }
-    }
+    val translatedPageUri: Uri? = null
     if (page.isChapterBreak) {
         // Opaque like an image page: the stacking animations (advanced, simulation) draw neighbouring pages
         // underneath, and a transparent break page would show them through.
@@ -273,13 +248,7 @@ internal fun ComposeReaderPage(
                 forceCoil = forceCoil,
                 onZoomedChanged = onZoomedChanged,
                 onSubsamplingError = { forceCoil = true },
-                onImageError = {
-                    if (translatedPageUri != null) {
-                        org.skepsun.kototoro.reader.mangatranslate.TranslateStore
-                            .record("load error page=${page.id}: ${it.message}")
-                    }
-                    renderError = it
-                },
+                onImageError = { renderError = it },
                 pageAlignment = pageAlignment,
                 modifier = Modifier.fillMaxSize(),
                 )

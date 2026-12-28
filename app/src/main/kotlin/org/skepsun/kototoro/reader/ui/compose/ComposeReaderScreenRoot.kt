@@ -98,14 +98,6 @@ fun ComposeReaderScreenRoot(
     val isAnimationEnabled = animationsEnabled && LocalContext.current.isAnimationsEnabled &&
         pageAnimation != ReaderAnimation.NONE
     val context = LocalContext.current
-    val translationActive = org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.isEnabled(context)
-    androidx.compose.runtime.LaunchedEffect(layoutMode, mode, isDoublePage, translationActive) {
-        org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-            "root layout=$layoutMode saved=$mode double=$isDoublePage trans=$translationActive " +
-                "sceneWebtoon=${readerSettings.isExperimentalSceneReaderEnabled} " +
-                "scenePaged=${readerSettings.isExperimentalPagedSceneReaderEnabled}",
-        )
-    }
     val doubleTapSlop = remember(context) {
         ViewConfiguration.get(context).scaledDoubleTapSlop.toFloat()
     }
@@ -149,8 +141,6 @@ fun ComposeReaderScreenRoot(
         }
     }
 
-    org.skepsun.kototoro.reader.mangatranslate.ReaderPageListHolder.pages = content.pages
-    org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.onReaderPages(content.pages)
     CompositionLocalProvider(LocalChapterBreakHandler provides chapterBreakHandler) {
     key(layoutMode, isDoublePage, layoutGeneration) {
     if (isDoublePage) {
