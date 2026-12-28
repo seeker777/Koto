@@ -44,6 +44,7 @@ import org.skepsun.kototoro.core.util.ext.toMimeTypeOrNull
 import org.skepsun.kototoro.local.data.LocalStorageCache
 import org.skepsun.kototoro.local.data.PageCache
 import org.skepsun.kototoro.parsers.model.ContentPage
+import org.skepsun.kototoro.reader.mangatranslate.TranslateStore
 import org.skepsun.kototoro.reader.translate.data.ReaderTranslationTextCache
 import org.skepsun.kototoro.core.util.ext.awaitCancellable
 import kotlinx.coroutines.Dispatchers
