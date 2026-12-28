@@ -46,11 +46,11 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
             // OCR on one thread; two at a time halves that without piling up bitmaps.
             val lastError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             val anySucceeded = java.util.concurrent.atomic.AtomicBoolean(false)
-            val (results, detectedBubbles) = coroutineScope {
+            val (results, detectedRegions) = coroutineScope {
                 // r89: the page's bubbles are read beside its text, on the same image,
                 // so detection costs wall time only where OCR is already waiting.
                 val bubblesDeferred = bubbleDetector?.let { detector ->
-                    async(Dispatchers.Default) { detector.bubbles(bitmap) }
+                    async(Dispatchers.Default) { detector.regions(bitmap) }
                 }
                 tiles.map { tile ->
                     async {
@@ -113,10 +113,10 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                         }
                     }
                 }.awaitAll().let { tilesRead ->
-                    val bubbles = bubblesDeferred?.let {
+                    val regions = bubblesDeferred?.let {
                         runCatching { it.await() }.getOrDefault(emptyList())
                     } ?: emptyList()
-                    tilesRead to bubbles
+                    tilesRead to regions
                 }
             }
             if (!anySucceeded.get()) {
@@ -129,7 +129,7 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
                 val cleaned = TranslateTextCleanup.cleanSource(block.original)
                 if (cleaned.isBlank()) null else block.copy(original = cleaned)
             }
-            val grouped = groupBubbles(readable, detectedBubbles)
+            val grouped = groupBubbles(readable, detectedRegions)
             if (grouped.size != readable.size) {
                 TranslateStore.record("merged ${readable.size}->${grouped.size} bubbles")
             }
@@ -147,16 +147,26 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
      */
     fun groupBubbles(
         blocks: List<TranslateBlock>,
-        bubbles: List<BubbleGrouping.Box> = emptyList(),
+        regions: List<BubbleDetector.Region> = emptyList(),
     ): List<TranslateBlock> {
         if (blocks.size <= 1) return blocks
         val ordered = MangaReadingOrder.order(blocks)
-        // r91: the bubble a block's text belongs to, by centre, by a share of its own
-        // area, or by a centre inside the box grown a tenth. -1 means no bubble at all.
-        val bubbleOf: ((TranslateBlock) -> Int)? = if (bubbles.isEmpty()) null else { block ->
+        // r92: a region is a bubble's outline or a run of lettering. A text region that
+        // sits inside a bubble is part of that bubble, so a balloon stays one area while a
+        // rectangular caption label is an area of its own. Bubble areas come first, so an
+        // index below [bubbleCount] is a bubble and its rect is what the renderer paints.
+        val bubbles = regions.filter { it.isBubble }.map { it.box }
+        val captions = regions.filterNot { it.isBubble }.filter { region ->
+            val cx = (region.box.left + region.box.right) / 2f
+            val cy = (region.box.top + region.box.bottom) / 2f
+            bubbles.none { cx >= it.left && cx <= it.right && cy >= it.top && cy <= it.bottom }
+        }.map { it.box }
+        val areas = bubbles + captions
+        val bubbleCount = bubbles.size
+        val bubbleOf: ((TranslateBlock) -> Int)? = if (areas.isEmpty()) null else { block ->
             BubbleGrouping.nearest(
                 BubbleGrouping.Box(block.left, block.top, block.right, block.bottom, block.lineHeight, block.lineGap),
-                bubbles,
+                areas,
             )
         }
         val groups = BubbleGrouping.group(
@@ -172,7 +182,10 @@ class PageTranslationEngine(private val ocr: OcrEngine) {
         return groups.map { group ->
             // r91: the bubble travels with the block, one block or several, so the renderer
             // paints the bubble itself and samples the bubble's own colour.
-            val host = bubbleOf?.invoke(group[0])?.let { bubbles.getOrNull(it) }
+            // Only a bubble's rect is painted; a caption keeps its own text box.
+            val host = bubbleOf?.invoke(group[0])
+                ?.takeIf { it < bubbleCount }
+                ?.let { areas.getOrNull(it) }
             if (group.size == 1) {
                 group[0].withBubble(host)
             } else {

@@ -23,8 +23,15 @@ import java.nio.LongBuffer
  */
 class BubbleDetector(private val context: Context) {
 
-    /** Boxes in page-normalised coordinates, 0..1 on each axis. */
-    fun bubbles(bitmap: Bitmap): List<BubbleGrouping.Box> {
+    /**
+     * One area the detector found: a bubble's outline, or a run of lettering. Both are
+     * regions the grouping can use - a balloon and a rectangular caption label are the
+     * same thing to a page: an area whose text belongs together and nobody else's does.
+     */
+    class Region(val box: BubbleGrouping.Box, val isBubble: Boolean)
+
+    /** Regions in page-normalised coordinates, 0..1 on each axis. */
+    fun regions(bitmap: Bitmap): List<Region> {
         if (unavailable) return emptyList()
         return try {
             val active = session ?: synchronized(this) { session ?: open() } ?: return emptyList()
@@ -61,7 +68,7 @@ class BubbleDetector(private val context: Context) {
         }
     }
 
-    private fun detect(session: OrtSession, bitmap: Bitmap): List<BubbleGrouping.Box> {
+    private fun detect(session: OrtSession, bitmap: Bitmap): List<Region> {
         val input = bitmap.toInputTensor()
         val sizes = OnnxTensor.createTensor(
             OrtEnvironment.getEnvironment(),
@@ -73,13 +80,17 @@ class BubbleDetector(private val context: Context) {
                 val labels = (out.get(LABELS).get() as OnnxTensor).longBuffer
                 val scores = (out.get(SCORES).get() as OnnxTensor).floatBuffer
                 val boxes = (out.get(BOXES).get() as OnnxTensor).floatBuffer
-                val found = ArrayList<BubbleGrouping.Box>()
+                val found = ArrayList<Region>()
                 val width = bitmap.width.toFloat()
                 val height = bitmap.height.toFloat()
                 val pageArea = width * height
                 for (query in 0 until QUERIES) {
                     if (scores.get(query) < SCORE_THRESHOLD) continue
-                    if (labels.get(query).toInt() != BUBBLE_CLASS) continue
+                    val cls = labels.get(query).toInt()
+                    // r92: bubble, text inside a bubble, text outside one. All three are
+                    // regions; the engine folds a text region that sits in a bubble into
+                    // that bubble, so a balloon stays one area and a caption is its own.
+                    if (cls != BUBBLE_CLASS && cls != TEXT_IN_BUBBLE && cls != TEXT_FREE) continue
                     // The export answers x1,y1,x2,y2 in the original page's pixels.
                     val x1 = boxes.get(query * 4).coerceIn(0f, width)
                     val y1 = boxes.get(query * 4 + 1).coerceIn(0f, height)
@@ -90,10 +101,16 @@ class BubbleDetector(private val context: Context) {
                     // would join every bubble on the page into one.
                     if ((x2 - x1) * (y2 - y1) > pageArea * MAX_PAGE_SHARE) continue
                     found.add(
-                        BubbleGrouping.Box(x1 / width, y1 / height, x2 / width, y2 / height, 0f, 0f),
+                        Region(
+                            BubbleGrouping.Box(x1 / width, y1 / height, x2 / width, y2 / height, 0f, 0f),
+                            isBubble = cls == BUBBLE_CLASS,
+                        ),
                     )
                 }
-                TranslateStore.record("bubbles detected=${found.size} page=${bitmap.width}x${bitmap.height}")
+                TranslateStore.record(
+                    "regions detected=${found.size} bubbles=${found.count { it.isBubble }} " +
+                        "page=${bitmap.width}x${bitmap.height}",
+                )
                 return found
             }
         } finally {
@@ -139,6 +156,8 @@ class BubbleDetector(private val context: Context) {
         const val INPUT_SIDE = 640
         const val QUERIES = 300
         const val BUBBLE_CLASS = 0
+        const val TEXT_IN_BUBBLE = 1
+        const val TEXT_FREE = 2
         const val SCORE_THRESHOLD = 0.5f
         const val MIN_SIDE = 8f
         const val MAX_PAGE_SHARE = 0.6f
