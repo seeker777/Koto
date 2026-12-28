@@ -93,6 +93,7 @@ class DefaultComposeReaderImagePipeline @Inject constructor(
     @LocalizedAppContext private val context: android.content.Context,
     private val pageLoader: PageLoader,
     private val settings: AppSettings,
+    private val enhancementController: org.skepsun.kototoro.reader.domain.ReaderPageEnhancementController,
 ) : ComposeReaderImagePipeline {
 
     val imageLoader get() = pageLoader.imageLoader
@@ -126,72 +127,56 @@ class DefaultComposeReaderImagePipeline @Inject constructor(
         }
         try {
             val display = task.await()
-            try {
-                org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                    .refreshSavedDrawing(context, page.id, display)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Keep the prior drawing (or original page) when a local redraw fails.
+            val contentPage = page.toContentPage()
+            val prepared = enhancementController.preparePage(
+                page = contentPage,
+                sourceUri = display,
+                convertZipBitmap = { uri -> uri },
+            )
+            if (prepared.shouldScheduleTranslation) {
+                enhancementController.scheduleTranslation(
+                    page = contentPage,
+                    sourceUri = prepared.translationSourceUri,
+                    scope = this,
+                    onRendered = { },
+                )
             }
-            var shown = org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                .translatedUri(context, page.id, page.chapterId, page.index)
-            if (shown == null &&
-                org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.isEnabled(context) &&
-                org.skepsun.kototoro.reader.mangatranslate.TranslateRunner.isOnline(context)
-            ) {
-                org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                    .submit(context, pageLoader, page.toContentPage())
-                // Give a fresh page a moment to come back translated, so the renderer that takes
-                // the first image it is given still gets the translated one.
-                val landed = withTimeoutOrNull(0L) {
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.flow(page.id).first {
-                        it is org.skepsun.kototoro.reader.mangatranslate.TranslateState.Done ||
-                            it is org.skepsun.kototoro.reader.mangatranslate.TranslateState.Failed
-                    }
-                }
-                shown = (landed as? org.skepsun.kototoro.reader.mangatranslate.TranslateState.Done)?.imageUri
-                // Never hand the image loader a file that is gone: the original page is
-                // always a better answer than an error dialog.
-                if (shown != null && !org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                        .isUriReadable(shown)
-                ) {
-                    org.skepsun.kototoro.reader.mangatranslate.TranslateStore
-                        .record("stale translation dropped in pipeline page=${page.id}")
-                    shown = null
-                }
-            }
-            val isAnimated = shown == null && display.isFileUri() &&
+            val shown = enhancementController.resolveDisplayVariant(
+                page = contentPage,
+                currentUri = prepared.displayUri,
+                showTranslated = true,
+            ) ?: prepared.displayUri
+            val isAnimated = shown == display && display.isFileUri() &&
                 metadataCache.isAnimated(display.toString(), refresh = force) {
                     withContext(Dispatchers.IO) { BitmapDecoderCompat.isAnimated(display.toFile()) }
                 }
-            val ready = ComposeReaderImageState.OriginalReady(shown ?: display, isAnimated)
-            displayCache[page.readerKey] = shown ?: display
+            val ready = ComposeReaderImageState.OriginalReady(shown, isAnimated)
+            displayCache[page.readerKey] = shown
             stateCache[page.readerKey] = ready
             send(ready)
+            launch {
+                enhancementController.observeTranslationUpdates().collect { updatedPageId ->
+                    if (updatedPageId == page.id) {
+                        val next = enhancementController.resolveDisplayVariant(
+                            page = contentPage,
+                            currentUri = display,
+                            showTranslated = true,
+                        ) ?: display
+                        if (next != displayCache[page.readerKey]) {
+                            val refreshed = ComposeReaderImageState.OriginalReady(next, false)
+                            displayCache[page.readerKey] = next
+                            stateCache[page.readerKey] = refreshed
+                            send(refreshed)
+                        }
+                    }
+                }
+            }
         } finally {
             progressJob.cancel()
             pageLoader.releasePageTask(page.toContentPage(), task)
         }
-        if (org.skepsun.kototoro.reader.mangatranslate.TranslateSettings.isEnabled(context)) {
-            org.skepsun.kototoro.reader.mangatranslate.TranslateRunner
-                .submit(context, pageLoader, page.toContentPage())
-            org.skepsun.kototoro.reader.mangatranslate.TranslateStore.flow(page.id)
-                .collect { state ->
-                    val uri = (state as? org.skepsun.kototoro.reader.mangatranslate.TranslateState.Done)?.imageUri
-                    if (uri != null && uri != displayCache[page.readerKey]) {
-                        val refreshed = ComposeReaderImageState.OriginalReady(uri, false)
-                        displayCache[page.readerKey] = uri
-                        stateCache[page.readerKey] = refreshed
-                        send(refreshed)
-                    }
-                }
-        }
     }.catch { error ->
         if (error is CancellationException) throw error
-        org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-            "page failed page=${page.id}: ${error.message ?: error::class.java.simpleName}",
-        )
         emit(ComposeReaderImageState.Failed(original = null, cause = error))
     }
 

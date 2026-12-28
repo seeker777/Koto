@@ -74,7 +74,6 @@ private fun recordDetailsTiming(
         "cached=${cachedMs}ms remote=${remoteMs}ms snapshot=${snapshotMs}ms " +
         "total=${SystemClock.elapsedRealtime() - loadStartMs}ms"
     android.util.Log.i(DETAILS_TRACE_TAG, line)
-    org.skepsun.kototoro.reader.mangatranslate.TranslateStore.timing(line)
 }
 
 /** Komiic keeps its GraphQL comic id in `Content.url`; see [DetailsLoadUseCase.repairLostKomiicIdentity]. */

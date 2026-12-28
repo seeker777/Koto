@@ -276,9 +276,6 @@ class ChaptersLoader @Inject constructor(
             }.getOrDefault(emptyList())
             val missing = local.isNotEmpty() && local.hasMissingLocalPages()
             val offline = networkState.isOfflineOrRestricted()
-            org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                "open chapter=${chapter.id} localPages=${local.size} missing=$missing offline=$offline",
-            )
             if (local.isNotEmpty() && (!missing || offline)) {
                 // Offline the downloaded copy on disk is the chapter: reading it needs
                 // no network, and its pages are the ones the stored translation was
@@ -286,9 +283,6 @@ class ChaptersLoader @Inject constructor(
                 // translated download for a remembered list of original pages.
                 local
             } else {
-                org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-                    "local chapter missing chapter=${chapter.id}, reading from the source",
-                )
                 loadRemoteChapter(chapter)
                     ?: local.takeIf { it.isNotEmpty() }
                     ?: throw java.io.IOException(
@@ -426,7 +420,6 @@ class ChaptersLoader @Inject constructor(
     }
 
     private fun record(message: String) {
-        org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(message)
     }
 
     private suspend fun fetchPages(
@@ -440,9 +433,6 @@ class ChaptersLoader @Inject constructor(
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
-        org.skepsun.kototoro.reader.mangatranslate.TranslateStore.record(
-            "page list fetch failed chapter=${chapter.id}: ${e.message ?: e::class.java.simpleName}",
-        )
         null
     }
 
