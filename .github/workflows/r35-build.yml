@@ -1,0 +1,87 @@
+name: Koto r35 Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout upstream Kototoro v2.8.2
+        uses: actions/checkout@v5
+        with:
+          repository: Kototoro-app/Kototoro
+          ref: v2.8.2
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Checkout r35 chain
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository }}
+          ref: r35-282
+          path: lite
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Fetch fonts and signing key from koto branch
+        run: |
+          set -eu
+          git fetch --depth=1 https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git koto:refs/remotes/origin/koto
+          mkdir -p lite/fonts signing
+          for f in almarai_bold amiri_bold noto_naskh_bold scheherazade_bold; do
+            git show origin/koto:app/src/main/assets/fonts/$f.ttf > lite/fonts/$f.ttf
+          done
+          git show origin/koto:signing/koto.keystore.enc > signing/koto.keystore.enc
+          ls -la lite/fonts signing
+
+      - name: Prepare stable signing key
+        env:
+          KOTO_SIGNING_PASSPHRASE: ${{ secrets.KOTO_SIGNING_PASSPHRASE }}
+        run: |
+          set -eu
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -in signing/koto.keystore.enc -out "$RUNNER_TEMP/koto.keystore" \
+            -pass env:KOTO_SIGNING_PASSPHRASE
+
+      - name: Apply r35 chain on v2.8.2
+        run: |
+          mkdir -p lite/.github/workflows
+          cp lite/patchblob/lite2nt.yml lite/.github/workflows/lite2nt.yml
+          bash lite/manga_build_282.sh
+
+      - name: Identity beside existing installs
+        run: python3 lite/r35_identity.py
+
+      - name: Build APK
+        env:
+          KOTO_SIGNING_PASSPHRASE: ${{ secrets.KOTO_SIGNING_PASSPHRASE }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleBenchmark -PmangaOnlyArm64 --no-daemon --stacktrace \
+            -PRELEASE_STORE_FILE="$RUNNER_TEMP/koto.keystore" \
+            -PRELEASE_STORE_PASSWORD="$KOTO_SIGNING_PASSPHRASE" \
+            -PRELEASE_KEY_ALIAS=koto \
+            -PRELEASE_KEY_PASSWORD="$KOTO_SIGNING_PASSPHRASE" \
+            > /tmp/build.log 2>&1 || { grep -E "^e: |error:|What went wrong" -A4 /tmp/build.log | head -150; exit 1; }
+          mkdir -p dist
+          APK=$(find app/build/outputs/apk -name '*arm64-v8a*.apk' | head -1)
+          echo "Built: $APK"
+          cp "$APK" dist/kotolite-2.8.2-r35.apk
+          ls -la dist
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: kotolite-r35-apk
+          path: dist/kotolite-2.8.2-r35.apk
+          if-no-files-found: error
