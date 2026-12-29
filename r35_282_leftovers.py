@@ -232,4 +232,15 @@ rep(p, '                                    canFocus = !isTv || !scope.isExpande
 assert 'collapseHeaderWhenExpanded: Boolean = usePeekAnchor' in rd(p)
 print('restored subtitle/showSecondaryControls/collapseHeaderWhenExpanded params')
 
+# 9. TvHomeScreen: a TV/video home surface (player isPlaying/currentPosition/
+# duration state) that CI's tree carries under com/koto/app/ui/screens/tv/.
+# No chain script generates it and it is in neither upstream v2.8.2 nor the
+# manga-only fork tree locally, so it arrives with the CI merge/checkout.
+# Video is removed in this build, and its player properties are ambiguous
+# against the surviving player types (CI: isPlaying/currentPosition/duration
+# and ambiguity at the following uses), so the dead surface goes, like the
+# other video leftovers in section 3. rm() is tolerant when it is absent.
+rm('app/src/main/java/com/koto/app/ui/screens/tv/TvHomeScreen.kt',
+   'app/src/main/java/com/koto/app/ui/screens/tv')
+
 print('2.8.2 leftovers removed')

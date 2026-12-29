@@ -166,3 +166,12 @@ versionCode to 1287 so each r-script keeps its own anchor.
     three, so their behaviour is unchanged. Remaining audit flags are
     app-local overloads or nested-lambda args, verified by hand. Clean rerun
     chain19 exit 0 through r35. No r35 translation change.
+16. CI compile fix: `app/src/main/java/com/koto/app/ui/screens/tv/TvHomeScreen.kt`
+    player properties (`isPlaying` line 123, `currentPosition` 148, `duration`
+    149, ambiguity at 153/164/168/172). No chain script generates this file:
+    it is absent from upstream v2.8.2 (31700bfb0), from the manga-only fork
+    tree, and from the local chain19 tree, so in CI it arrives with the
+    merge/checkout. It is a TV/video home surface and video is removed in
+    this build, so `r35_282_leftovers.py` §9 removes it (and its tv/ dir)
+    post-merge, like the §3 video leftovers; `rm()` is tolerant when absent
+    locally. No r35 translation change.
