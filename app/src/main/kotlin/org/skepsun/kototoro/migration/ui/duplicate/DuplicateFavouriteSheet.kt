@@ -38,6 +38,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.compose.AsyncImage
 import org.skepsun.kototoro.R
+import org.skepsun.kototoro.core.model.ContentSource as contentSourceOf
 import org.skepsun.kototoro.parsers.model.ContentSource
 import org.skepsun.kototoro.core.model.chaptersCount
 import org.skepsun.kototoro.core.ui.compose.TvModalBottomSheet
@@ -129,7 +130,7 @@ private fun DuplicateCard(entry: DuplicateEntry, onOpen: () -> Unit, onSwitch: (
         Column(Modifier.padding(8.dp)) {
             Box(Modifier.clickable(onClick = onOpen)) {
                 AsyncImage(
-                    model = coverRequest(row.coverUrl, ContentSource(row.source)),
+                    model = coverRequest(row.coverUrl, contentSourceOf(row.source)),
                     contentDescription = row.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxWidth().aspectRatio(13f / 18f).clip(RoundedCornerShape(10.dp)),
@@ -152,7 +153,7 @@ private fun DuplicateCard(entry: DuplicateEntry, onOpen: () -> Unit, onSwitch: (
             Text(row.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
-                    duplicateSourceTitle(ContentSource(row.source)),
+                    duplicateSourceTitle(contentSourceOf(row.source)),
                     row.knownChapters.takeIf { it > 0 }?.let { stringResource(R.string.library_duplicates_chapters, it) },
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.labelSmall,
