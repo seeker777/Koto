@@ -417,4 +417,96 @@ fun String?.normalizeReaderTranslationLanguageTag(): String? {
 ''')
 print('run4 + audit fixes restored')
 
+# 11. CI run #5: more of the same merge drops, this time declarations
+# removed from a file whose remaining body still uses them (the section 10
+# audit looked tree-wide, where these names exist in other files, so it
+# missed them). A per-file audit (declarations removed from a file vs
+# bare uses left in that same file) found exactly this set and nothing
+# else real; the rest were receiver-lambda/BoxWithConstraints scope
+# names, destructuring and same-file declarations verified by hand.
+#
+# 11a. ChaptersPagesViewModel: the merge dropped the pageStart
+# constructor parameter (upstream, default null; subclasses omit it, so
+# behaviour is the current no-holdback one) and the videoQualitySizeJob
+# field cancelVideoQualityMeasurement() still clears. Restore both.
+p = K + 'details/ui/pager/ChaptersPagesViewModel.kt'
+rep(p, """    private val localStorageChanges: SharedFlow<LocalContent?>,
+) : BaseViewModel() {""",
+    """    private val localStorageChanges: SharedFlow<LocalContent?>,
+    /** Given by a page that wants its first frame out before any of the work below begins. */
+    pageStart: PageStart? = null,
+) : BaseViewModel() {""")
+rep(p, """    /** The quality dialog has closed, so sizes still being measured are no longer needed. */""",
+    """    private var videoQualitySizeJob: Job? = null
+
+    /** The quality dialog has closed, so sizes still being measured are no longer needed. */""")
+# 11b. ChaptersScreenRoot: settings is nullable; upstream reads the
+# resolved non-null copy here.
+# (the fix itself is in r15's anchor, which rewrites that same line later
+# in the chain; here it would break r15's expected occurrence)
+# 11c. DownloadDialog: the merge dropped the two state declarations the
+# dialog body still reads (upstream lines, verbatim). Video quality is
+# never offered in this build, so selectedVideoQuality stays null, and
+# isExternalDownloadAvailable is the view model's flow (never true).
+p = K + 'download/ui/compose/DownloadDialog.kt'
+rep(p, """    val availableDestinations by viewModel.availableDestinations.collectAsStateWithLifecycle()
+""",
+    """    val availableDestinations by viewModel.availableDestinations.collectAsStateWithLifecycle()
+    val isExternalDownloadAvailable by viewModel.isExternalDownloadAvailable.collectAsStateWithLifecycle()
+""")
+rep(p, """    var selectedDestination by remember { mutableStateOf<DirectoryModel?>(null) }
+""",
+    """    var selectedDestination by remember { mutableStateOf<DirectoryModel?>(null) }
+    var selectedVideoQuality by remember { mutableStateOf<String?>(null) }
+""")
+# 11d. DownloadWorker: a stray `return target` survived inside the
+# cover block (upstream returns the output from its openOutput helper,
+# which the merge inlined away), and the finish/merge calls still name
+# that helper's standardOutput. Drop the stray return and name the
+# created output standardOutput, as upstream does.
+p = K + 'download/ui/worker/DownloadWorker.kt'
+rep(p, """                    return target
+""")
+rep(p, """                val coverUrl = executionDetails.largeCoverUrl.ifNullOrEmpty { executionDetails.coverUrl }""",
+    """                val standardOutput = output
+                val coverUrl = executionDetails.largeCoverUrl.ifNullOrEmpty { executionDetails.coverUrl }""")
+rep(p, 'output.addCover(file, getMediaType(coverUrl, file))',
+    'standardOutput.addCover(file, getMediaType(coverUrl, file))')
+rep(p, 'processStandardChapters(executionDetails, task, repo, destination, chaptersToSkip, output)',
+    'processStandardChapters(executionDetails, task, repo, destination, chaptersToSkip, standardOutput)')
+# 11e. PageLoader calls ContentZipArchive.entrySize, which upstream
+# 2.8.2 does not have (the caller came with the fork merge). Add it to
+# the companion in the same style as openEntry: random access when the
+# archive is seekable, sequential scan otherwise, null when unknown.
+p = K + 'core/util/ContentZipArchive.kt'
+rep(p, """        /** Runs [block] with the stream of the entry a `zip+content` [uri] points at. */""",
+    """        /** The uncompressed size of the entry a `zip+content` [uri] points at, or null when unknown. */
+        @Blocking
+        fun entrySize(resolver: ContentResolver, uri: Uri): Long? {
+            val entryName = uri.fragment ?: return null
+            open(resolver, uri.toUnderlyingZipUri())?.use { archive ->
+                return archive.fileSystem.metadataOrNull(entryName.toZipEntryPath())?.size
+            }
+            val input = resolver.openInputStream(uri.toUnderlyingZipUri()) ?: return null
+            ZipInputStream(input.buffered()).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null && entry.name != entryName) {
+                    entry = zip.nextEntry
+                }
+                return entry?.size?.takeIf { it >= 0 }
+            }
+        }
+
+        /** Runs [block] with the stream of the entry a `zip+content` [uri] points at. */""")
+# 11f. OnnxModelSource: section 1 restored the whole upstream file, but
+# only the enum is used (AppSettings.onnxModelSource); its extension
+# functions are typed by OnnxOfficialModel/OnnxModelFile from the
+# removed upstream translation subsystem. Keep the enum, drop the rest.
+p = K + 'reader/translate/data/OnnxModelSource.kt'
+s = rd(p)
+wr(p, s[:s.index('\nprivate const val HUGGING_FACE_PREFIX')] + '\n')
+assert 'OnnxOfficialModel' not in rd(p) and 'enum class OnnxModelSource' in rd(p)
+print('run5 fixes restored')
+
+
 print('2.8.2 leftovers removed')

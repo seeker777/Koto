@@ -199,3 +199,25 @@ versionCode to 1287 so each r-script keeps its own anchor.
     by hand as false positives (secondary constructors, nested copy/lambda
     named args, generated ReaderPanelIcons/R, external parsers lib,
     member/stdlib extension uses). No r35 translation change.
+18. CI run #5 compile fixes: declarations the merge removed from a file
+    whose remaining body still uses them (the §10 audit was tree-wide,
+    where these names exist in other files, so it missed them). A
+    per-file audit (declarations removed from a file vs bare uses left
+    in that same file) found exactly this set; remaining flags were
+    receiver-lambda/BoxWithConstraints scope names, destructuring and
+    same-file declarations, verified by hand. `r35_282_leftovers.py`
+    §11: ChaptersPagesViewModel regains the upstream `pageStart`
+    constructor parameter (default null, subclasses omit it) and the
+    `videoQualitySizeJob` field; ChaptersScreenRoot reads
+    `resolvedSettings` (settings is nullable) as upstream, via r15's
+    anchor which rewrites that same line later in the chain; DownloadDialog
+    regains its `isExternalDownloadAvailable` delegate and
+    `selectedVideoQuality` state (stays null, no video quality offered);
+    DownloadWorker drops a stray `return target` left from upstream's
+    inlined openOutput helper and names the created output
+    `standardOutput` for the merge/finish calls; ContentZipArchive gains
+    `entrySize` (PageLoader's fork-merged caller; upstream has no such
+    method) in openEntry's style — seekable random access, sequential
+    fallback, null when unknown; OnnxModelSource keeps only the enum
+    AppSettings is typed by, dropping extensions typed by the removed
+    OnnxOfficialModel/OnnxModelFile. No r35 translation change.

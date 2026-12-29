@@ -83,7 +83,7 @@ rep(ROOT,
 
 rep(ROOT,
     '                canPrepareSuperResolution = isImageContent && settings.isReaderSuperResolutionEnabled,\n',
-    '                canPrepareSuperResolution = isImageContent && settings.isReaderSuperResolutionEnabled,\n'
+    '                canPrepareSuperResolution = isImageContent && resolvedSettings.isReaderSuperResolutionEnabled,\n'
     '                canTranslate = true,\n'
     '                canCancelTranslation = org.skepsun.kototoro.reader.mangatranslate.TranslateRunner\n'
     '                    .chapterState.value?.running == true,\n'
