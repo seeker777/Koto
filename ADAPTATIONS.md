@@ -239,3 +239,14 @@ versionCode to 1287 so each r-script keeps its own anchor.
     and local extensions, verified by hand); the only missing
     R.string values left are library/android ones. Clean rerun
     chain25 exit 0 through r35. No r35 translation change.
+20. CI run #7 compile fixes: dead video leftovers whose types went
+    with the player (SubtitleAutoSelection reads
+    SubtitleSessionState/PlaybackSubtitle from the trimmed
+    ExternalVideoDownload; AniyomiLoopbackDashManifestParser needs the
+    removed media3 dash stack). Audit: nothing outside the video
+    packages references the dead cluster; the only live video files
+    are ExternalVideoDownload, VideoEpisodeTimingStore,
+    VideoLocalCacheProxy and its dlna/NetworkUtils, kept.
+    `r35_282_leftovers.py` §13 removes video/domain, video/player,
+    video/ui, AndroidOnlineSubtitleStore, SubtitleCacheEviction and
+    core-ui's video compose package. No r35 translation change.

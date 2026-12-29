@@ -593,5 +593,21 @@ rep(p, '''    <string name="show_pages_numbers">Numbered pages</string>
 rm(K + 'settings/sources/catalog/SourcesCatalogScreen.kt')
 print('run6 fixes restored')
 
+# 13. CI run #7: dead video leftovers whose types went with the player
+# (SubtitleAutoSelection reads SubtitleSessionState/PlaybackSubtitle from
+# the trimmed ExternalVideoDownload; the Aniyomi DASH parser needs the
+# removed media3 dash stack). Audit: nothing outside the video packages
+# references any of these (only live video files are ExternalVideoDownload,
+# VideoEpisodeTimingStore, VideoLocalCacheProxy and its dlna/NetworkUtils,
+# kept). Remove the whole dead cluster so the next capped error list does
+# not just move to the next file.
+rm(K + 'video/domain',
+   K + 'video/player',
+   K + 'video/ui',
+   K + 'video/data/AndroidOnlineSubtitleStore.kt',
+   K + 'video/data/SubtitleCacheEviction.kt',
+   'core-ui/src/commonMain/kotlin/org/skepsun/kototoro/video')
+print('run7 dead video leftovers removed')
+
 
 print('2.8.2 leftovers removed')
