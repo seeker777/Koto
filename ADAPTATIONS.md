@@ -175,3 +175,27 @@ versionCode to 1287 so each r-script keeps its own anchor.
     this build, so `r35_282_leftovers.py` §9 removes it (and its tv/ dir)
     post-merge, like the §3 video leftovers; `rm()` is tolerant when absent
     locally. No r35 translation change.
+17. CI run 52483206477 (run #4) failed in `:app:compileReleaseKotlin`:
+    `LocalReaderChromeControlIndication` unresolved in KototoroTheme and
+    `DetailsCoverOptions/Choice/Image` unresolved in DetailsViewModel.
+    Kotlin caps reported errors per module, so that list was incomplete;
+    a full audit of the same class (removed imports still used, removed
+    declarations still referenced via import/FQ/member call, named args
+    vs definitions incl. secondary constructors, unresolved imports/FQ
+    refs, R.* refs, manifest classes) found more of the same merge drops.
+    `r35_282_leftovers.py` §10 restores, verbatim from upstream 2.8.2:
+    the three DetailsCover imports; DownloadDialog's Toast import;
+    `LocalReaderChromeControlIndication` in core-ui ReaderChrome;
+    `ComposeReaderImagePipeline.cachedDisplayUri/cachedPageFile`
+    (interface defaults + Default impls over displayCache and a restored
+    `PageLoader.cachedPageUri`); `LocalChapterStatsResolver
+    .videoDurationMillis` (+ its isVideo helper; supports/stats stay
+    manga-only); `SettingsActivity.newDestinationIntent` with its
+    encode/decode helpers, EXTRA_SETTINGS_DESTINATION, and reading the
+    extra back in resolveDefaultComposeDestination; and
+    `String?.normalizeReaderTranslationLanguageTag()` appended to the
+    restored leaf ReaderOcrLanguageGroup (its upstream home file needs
+    the removed translation subsystem). Remaining audit flags verified
+    by hand as false positives (secondary constructors, nested copy/lambda
+    named args, generated ReaderPanelIcons/R, external parsers lib,
+    member/stdlib extension uses). No r35 translation change.

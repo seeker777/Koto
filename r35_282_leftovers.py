@@ -243,4 +243,178 @@ print('restored subtitle/showSecondaryControls/collapseHeaderWhenExpanded params
 rm('app/src/main/java/com/koto/app/ui/screens/tv/TvHomeScreen.kt',
    'app/src/main/java/com/koto/app/ui/screens/tv')
 
+# 10. CI run 52483206477 (run #4) plus a full audit of the same class.
+# Kotlin caps the errors it reports for :app, so run #4's list was not the
+# whole set: the audit (removed imports still used, removed declarations
+# still referenced via import/FQ/member call, named args vs definitions,
+# unresolved imports/FQ refs, R.* and manifest classes) found the rest
+# below. Everything restored is verbatim upstream 2.8.2 or the exact
+# upstream import; no r35 translation change.
+#
+# 10a. DetailsCover*: the types exist (details/data/DetailsCoverChoice.kt)
+# but the merge dropped their three imports from DetailsViewModel.
+p = K + 'details/ui/DetailsViewModel.kt'
+rep(p, 'import org.skepsun.kototoro.details.data.ContentDetails\n',
+    'import org.skepsun.kototoro.details.data.ContentDetails\n'
+    'import org.skepsun.kototoro.details.data.DetailsCoverChoice\n'
+    'import org.skepsun.kototoro.details.data.DetailsCoverImage\n'
+    'import org.skepsun.kototoro.details.data.DetailsCoverOptions\n')
+# 10b. DownloadDialog: Toast import dropped by the merge, usage kept.
+p = K + 'download/ui/compose/DownloadDialog.kt'
+rep(p, 'package org.skepsun.kototoro.download.ui.compose\n',
+    'package org.skepsun.kototoro.download.ui.compose\n\nimport android.widget.Toast\n')
+# 10c. LocalReaderChromeControlIndication: KototoroTheme provides it, the
+# merge dropped the composition local from core-ui ReaderChrome. Restore
+# it verbatim from upstream (default null, as upstream).
+p = 'core-ui/src/commonMain/kotlin/org/skepsun/kototoro/reader/ui/compose/design/ReaderChrome.kt'
+rep(p, 'import androidx.compose.foundation.ExperimentalFoundationApi\n',
+    'import androidx.compose.foundation.ExperimentalFoundationApi\n'
+    'import androidx.compose.foundation.Indication\n'
+    'import androidx.compose.foundation.LocalIndication\n')
+rep(p, 'val LocalReaderChromeSurfaces = staticCompositionLocalOf<ReaderChromeSurfaces?> { null }\n',
+    'val LocalReaderChromeSurfaces = staticCompositionLocalOf<ReaderChromeSurfaces?> { null }\n\n'
+    '/**\n'
+    ' * Optional host press-indication resolver for interactive [ReaderTopControlSurface] buttons.\n'
+    ' *\n'
+    ' * Hosts that render liquid-glass pills (e.g. Android in iOS style) can return `null` on live glass\n'
+    ' * so the glass surface\'s own press reaction runs without a double wash, a lightweight glass press\n'
+    ' * tint on iOS fallback, or [LocalIndication.current] on Material / E-Ink styles. When not provided,\n'
+    ' * controls keep [LocalIndication.current].\n'
+    ' */\n'
+    'val LocalReaderChromeControlIndication =\n'
+    '    staticCompositionLocalOf<(@Composable (Color) -> Indication?)?> { null }\n')
+assert 'LocalReaderChromeControlIndication' in rd(p)
+# 10d. ComposeReaderImagePipeline: ReaderSliderPagePreview calls
+# cachedDisplayUri/cachedPageFile on the interface; the merge kept only
+# cachedState. Restore the two upstream interface defaults and the
+# Default implementations (displayCache is this tree's images map;
+# cachedPageFile goes through PageLoader.cachedPageUri, also restored).
+p = K + 'reader/ui/compose/ComposeReaderImagePipeline.kt'
+rep(p, '''    fun cachedState(pageKey: Long): ComposeReaderImageState? = null
+''', '''    fun cachedState(pageKey: Long): ComposeReaderImageState? = null
+
+    fun cachedDisplayUri(pageKey: Long?): Uri? = null
+
+    suspend fun cachedPageFile(url: String): Uri? = null
+''')
+rep(p, '''    fun cachedDisplay(pageKey: Long?): Uri? = pageKey?.let(displayCache::get)
+''', '''    fun cachedDisplay(pageKey: Long?): Uri? = cachedDisplayUri(pageKey)
+    override fun cachedDisplayUri(pageKey: Long?): Uri? = pageKey?.let(displayCache::get)
+    override suspend fun cachedPageFile(url: String): Uri? = pageLoader.cachedPageUri(url)
+''')
+p = K + 'reader/domain/PageLoader.kt'
+rep(p, '''    suspend fun getPageUrl(page: ContentPage): String {
+''', '''    internal suspend fun cachedPageUri(url: String): Uri? = cache.get(url)?.toUri()
+
+    suspend fun getPageUrl(page: ContentPage): String {
+''')
+# 10e. LocalChapterStatsResolver.videoDurationMillis: ChapterItemCard
+# calls it; durationReader/durationCache/durationPermit already survived
+# the merge, only the method (and its isVideo helper) went. Restore both
+# verbatim from upstream; supports()/stats() stay manga-only as in r35.
+p = K + 'details/domain/LocalChapterStatsResolver.kt'
+rep(p, '''    fun supports(chapter: ContentChapter): Boolean = chapter.source.getContentType().isManga()
+''', '''    private fun ContentChapter.isVideo(): Boolean = source.getContentType().let {
+        it == org.skepsun.kototoro.parsers.model.ContentType.VIDEO ||
+            it == org.skepsun.kototoro.parsers.model.ContentType.HENTAI_VIDEO
+    }
+
+    fun supports(chapter: ContentChapter): Boolean = chapter.source.getContentType().isManga()
+''')
+rep(p, '''    /** Sums the files behind [pages]; one unreadable page (SAF, PDF) makes the whole size unknown rather than wrong. */
+''', '''    /** Called independently after the existing row stats, so a slow/failed duration never delays size. */
+    suspend fun videoDurationMillis(chapter: ContentChapter, videoStatsUri: String?): Long? {
+        if (!chapter.isVideo()) return null
+        val uri = (videoStatsUri ?: chapter.url).toUri()
+        if (!isLocalVideoMetadataScheme(uri.scheme)) return null
+        val key = "${chapter.id}:$uri"
+        durationCache[key]?.let { return it }
+        return durationPermit.withPermit {
+            durationCache[key] ?: durationReader.read(uri)?.also { durationCache.put(key, it) }
+        }
+    }
+
+    /** Sums the files behind [pages]; one unreadable page (SAF, PDF) makes the whole size unknown rather than wrong. */
+''')
+# 10f. SettingsActivity.newDestinationIntent: PureSettingsTabScreen calls
+# it; the merge dropped it with its encode/decode helpers and the extra.
+# Restore all verbatim from upstream and read the extra back in
+# resolveDefaultComposeDestination exactly as upstream does.
+p = K + 'settings/SettingsActivity.kt'
+rep(p, '''        private const val EXTRA_UNIFIED_SOURCES_KIND = "extra_unified_sources_kind"
+''', '''        private const val EXTRA_SETTINGS_DESTINATION = "extra_settings_destination"
+        private const val EXTRA_UNIFIED_SOURCES_KIND = "extra_unified_sources_kind"
+''')
+rep(p, '''        fun newUnifiedSourcesIntent(
+''', '''        fun newDestinationIntent(
+            context: Context,
+            destination: SettingsDestination,
+        ): Intent {
+            return when (destination) {
+                is SettingsDestination.UnifiedSources -> newUnifiedSourcesIntent(
+                    context = context,
+                    initialRepositoryKind = destination.initialRepositoryKind,
+                    initialRepositoryUrl = destination.initialRepositoryUrl,
+                )
+                is SettingsDestination.SourceSettings -> Intent(context, SettingsActivity::class.java)
+                    .setAction(AppRouter.ACTION_SOURCE)
+                    .putExtra(AppRouter.KEY_SOURCE, destination.sourceName)
+                else -> Intent(context, SettingsActivity::class.java)
+                    .putExtra(EXTRA_SETTINGS_DESTINATION, encodeSimpleComposeDestination(destination))
+                    .putExtra(EXTRA_USE_HORIZONTAL_ROUTE_TRANSITION, true)
+            }
+        }
+
+        private fun encodeSimpleComposeDestination(destination: SettingsDestination): String = when (destination) {
+            SettingsDestination.Root -> COMPOSE_DESTINATION_ROOT
+            SettingsDestination.UsersSettings -> COMPOSE_DESTINATION_USERS_SETTINGS
+            SettingsDestination.SyncSettings -> COMPOSE_DESTINATION_SYNC_SETTINGS
+            SettingsDestination.BackupsSettings -> COMPOSE_DESTINATION_BACKUPS_SETTINGS
+            SettingsDestination.DataCleanupSettings -> COMPOSE_DESTINATION_DATA_CLEANUP_SETTINGS
+            SettingsDestination.DownloadsSettings -> COMPOSE_DESTINATION_DOWNLOADS_SETTINGS
+            SettingsDestination.ChangelogSettings -> COMPOSE_DESTINATION_CHANGELOG_SETTINGS
+            SettingsDestination.AboutSettings -> COMPOSE_DESTINATION_ABOUT_SETTINGS
+            else -> COMPOSE_DESTINATION_ROOT
+        }
+
+        private fun decodeSimpleComposeDestination(encoded: String): SettingsDestination? = when (encoded) {
+            COMPOSE_DESTINATION_ROOT -> SettingsDestination.Root
+            COMPOSE_DESTINATION_USERS_SETTINGS -> SettingsDestination.UsersSettings
+            COMPOSE_DESTINATION_SYNC_SETTINGS -> SettingsDestination.SyncSettings
+            COMPOSE_DESTINATION_BACKUPS_SETTINGS -> SettingsDestination.BackupsSettings
+            COMPOSE_DESTINATION_DATA_CLEANUP_SETTINGS -> SettingsDestination.DataCleanupSettings
+            COMPOSE_DESTINATION_DOWNLOADS_SETTINGS -> SettingsDestination.DownloadsSettings
+            COMPOSE_DESTINATION_CHANGELOG_SETTINGS -> SettingsDestination.ChangelogSettings
+            COMPOSE_DESTINATION_ABOUT_SETTINGS -> SettingsDestination.AboutSettings
+            else -> null
+        }
+
+        fun newUnifiedSourcesIntent(
+''')
+rep(p, '''        return resolveInitialUnifiedSourcesDestination(intent) ?: when (intent?.action) {
+''', '''        val explicitDestination = intent?.getStringExtra(EXTRA_SETTINGS_DESTINATION)
+            ?.let(::decodeSimpleComposeDestination)
+        return explicitDestination ?: resolveInitialUnifiedSourcesDestination(intent) ?: when (intent?.action) {
+''')
+# 10g. normalizeReaderTranslationLanguageTag: the restored leaf
+# ReaderOcrLanguageGroup (section 1) calls it; upstream defines it in
+# ReaderTranslationLanguageResolver, whose other members need the removed
+# upstream translation subsystem. Restore just this function verbatim,
+# appended to the leaf file in the same package.
+p = K + 'reader/translate/domain/ReaderOcrLanguageGroup.kt'
+s = rd(p)
+assert 'normalizeReaderTranslationLanguageTag' in s
+wr(p, s.rstrip('\n') + '''
+
+fun String?.normalizeReaderTranslationLanguageTag(): String? {
+    return this
+        ?.trim()
+        ?.lowercase()
+        ?.replace('_', '-')
+        ?.substringBefore('-')
+        ?.ifBlank { null }
+}
+''')
+print('run4 + audit fixes restored')
+
 print('2.8.2 leftovers removed')
