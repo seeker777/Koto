@@ -153,3 +153,16 @@ versionCode to 1287 so each r-script keeps its own anchor.
     no novel UI returns). After the fix `core-db/` is byte-identical to
     upstream v2.8.2. All other DAO calls in ChapterSnapshot audited present.
     Clean rerun chain18 exit 0 through r35. No r35 translation change.
+15. CI compile fix: `BookGlossaryContent` passes `subtitle=` to
+    `ReaderOptionSwitchRow`, but the manga-only merge dropped that param (fork
+    predates it). `r35_282_leftovers.py` §8 restores it verbatim from upstream
+    (default null; ReaderOptionControls.kt is then byte-identical to v2.8.2).
+    Audit of the same class (core-ui defs vs named-arg call sites in app +
+    core-ui) found two more real cases in PureReaderControlsBar, fixed the
+    same way with upstream defaults/bodies: `ReaderChromeTopBar`
+    `showSecondaryControls` (default true) and `ReaderPanelHost`
+    `collapseHeaderWhenExpanded` (default `usePeekAnchor`, headerCollapsed
+    wired through focus/height/isExpanded as upstream). Live callers omit all
+    three, so their behaviour is unchanged. Remaining audit flags are
+    app-local overloads or nested-lambda args, verified by hand. Clean rerun
+    chain19 exit 0 through r35. No r35 translation change.

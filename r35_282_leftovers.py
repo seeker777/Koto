@@ -120,4 +120,116 @@ rep(p, '''    @Insert
     suspend fun insert(marking: NovelMarkingEntity): Long
 ''')
 
+# 8. core-ui params the manga-only merge dropped (fork predates them) while
+# 2.8.2 callers still pass them: BookGlossaryContent and PureReaderControlsBar
+# pass subtitle= to ReaderOptionSwitchRow, PureReaderTopBar passes
+# showSecondaryControls= to ReaderChromeTopBar, and the pure mode sheet passes
+# collapseHeaderWhenExpanded=false to ReaderPanelHost. Restore the three
+# upstream params with their upstream bodies/defaults, so existing callers
+# that omit them keep today's behaviour exactly (subtitle null, secondary
+# controls shown, header collapses exactly when it does now).
+p = 'core-ui/src/commonMain/kotlin/org/skepsun/kototoro/reader/ui/compose/design/ReaderOptionControls.kt'
+rep(p, '''    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = currentReaderPanelColors()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)''', '''    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    subtitle: String? = null,
+) {
+    val colors = currentReaderPanelColors()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)''')
+rep(p, '''        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = colors.content,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(''', '''        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = colors.content,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.contentSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Switch(''')
+assert 'subtitle: String? = null' in rd(p)
+p = 'core-ui/src/commonMain/kotlin/org/skepsun/kototoro/reader/ui/compose/design/ReaderChrome.kt'
+rep(p, '''    contentColor: Color = readerChromeTextColor(),
+) {
+    Box(''', '''    contentColor: Color = readerChromeTextColor(),
+    showSecondaryControls: Boolean = true,
+) {
+    Box(''')
+rep(p, '        if (!chapterTitleAtBottom) {\n            ReaderChapterTitleChip(',
+    '        if (showSecondaryControls && !chapterTitleAtBottom) {\n            ReaderChapterTitleChip(')
+# the options capsule is the second top-bar surface; guard it like upstream
+s = rd(p)
+anchor = '''        ReaderTopControlSurface(
+            shape = Capsule(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .size(48.dp),
+        ) {'''
+assert anchor in s, 'options capsule anchor missing'
+s = s.replace(anchor, '        if (showSecondaryControls) {\n' + anchor, 1)
+# close the guard after that surface's IconButton block: it ends right before
+# the top bar's closing braces, ahead of ReaderChapterTitleChip's doc comment
+tail = '''            }
+        }
+    }
+}
+
+/**
+ * The work title + current chapter, opening the chapter list on tap.'''
+assert tail in s, 'top bar tail anchor missing'
+s = s.replace(tail, '''            }
+        }
+        }
+    }
+}
+
+/**
+ * The work title + current chapter, opening the chapter list on tap.''', 1)
+wr(p, s)
+assert s.count('showSecondaryControls') == 3
+p = 'core-ui/src/commonMain/kotlin/org/skepsun/kototoro/reader/ui/compose/panel/ReaderOptionsPanelHost.kt'
+rep(p, '''    usePeekAnchor: Boolean = false,
+    header: @Composable ColumnScope.() -> Unit = {},''', '''    usePeekAnchor: Boolean = false,
+    collapseHeaderWhenExpanded: Boolean = usePeekAnchor,
+    header: @Composable ColumnScope.() -> Unit = {},''')
+rep(p, '''        ) { scope ->
+            // Collapsing back to the peek on TV''', '''        ) { scope ->
+            val headerCollapsed = collapseHeaderWhenExpanded && scope.isExpandedPastPeek
+            // Collapsing back to the peek on TV''')
+rep(p, '            LaunchedEffect(scope.isExpandedPastPeek) {\n                val collapsing = wasExpanded && !scope.isExpandedPastPeek\n                wasExpanded = scope.isExpandedPastPeek',
+    '            LaunchedEffect(headerCollapsed) {\n                val collapsing = wasExpanded && !headerCollapsed\n                wasExpanded = headerCollapsed')
+rep(p, '                    sheetActions.isExpanded = { scope.isExpandedPastPeek }',
+    '                    sheetActions.isExpanded = { headerCollapsed }')
+rep(p, '                                    val visibleHeight = if (scope.isExpandedPastPeek) {',
+    '                                    val visibleHeight = if (headerCollapsed) {')
+rep(p, '                                    canFocus = !isTv || !scope.isExpandedPastPeek',
+    '                                    canFocus = !isTv || !headerCollapsed')
+assert 'collapseHeaderWhenExpanded: Boolean = usePeekAnchor' in rd(p)
+print('restored subtitle/showSecondaryControls/collapseHeaderWhenExpanded params')
+
 print('2.8.2 leftovers removed')
