@@ -221,3 +221,21 @@ versionCode to 1287 so each r-script keeps its own anchor.
     fallback, null when unknown; OnnxModelSource keeps only the enum
     AppSettings is typed by, dropping extensions typed by the removed
     OnnxOfficialModel/OnnxModelFile. No r35 translation change.
+19. CI run #6 compile fixes: the fork's own AppSettings preferences were
+    dropped by the merge while their call sites survived.
+    `r35_282_leftovers.py` §12 restores, with the fork's keys/defaults:
+    `readerDoublePagesSensitivity` and `isPagesNumbersEnabled`
+    (ReaderActivity/ReaderSettings), `videoBackground`,
+    `videoControlsAlpha`, `videoGradientAlpha` with their KEY_*
+    constants (PlaybackSettingsScreen), and the paddle model ids
+    ReaderSettings reads, delegating to 2.8.2's per-language
+    selections. SettingsSearchHelper's `video_renderer_mode` and the
+    reader options sheet's `two_page_scroll_sensitivity` strings are
+    restored. SourcesCatalogScreen arrived without its view model,
+    filter or item types and nothing routes to it in 2.8.2 (unified
+    sources replaced it), so it is removed as dead. Audit: every
+    `settings.*`/`appSettings.*` member used in app now resolves on
+    AppSettings (remaining flags are package paths, WebView settings
+    and local extensions, verified by hand); the only missing
+    R.string values left are library/android ones. Clean rerun
+    chain25 exit 0 through r35. No r35 translation change.

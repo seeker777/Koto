@@ -508,5 +508,90 @@ wr(p, s[:s.index('\nprivate const val HUGGING_FACE_PREFIX')] + '\n')
 assert 'OnnxOfficialModel' not in rd(p) and 'enum class OnnxModelSource' in rd(p)
 print('run5 fixes restored')
 
+# 12. CI run #6: the fork's own AppSettings preferences were dropped by
+# the merge while their call sites survived (ReaderActivity/ReaderSettings
+# read readerDoublePagesSensitivity/isPagesNumbersEnabled and the paddle
+# model ids; PlaybackSettingsScreen reads/writes videoBackground and the
+# two alphas, with their KEY_* constants). Restore them with the fork's
+# keys/defaults so existing installs keep their values. The paddle ids
+# delegate to the per-language selections 2.8.2 already has.
+p = K + 'core/prefs/AppSettings.kt'
+rep(p, '''    var isReaderSplitPagesEnabled: Boolean
+        get() = prefs.getBoolean(KEY_READER_SPLIT_PAGES, false)
+        set(value) = prefs.edit { putBoolean(KEY_READER_SPLIT_PAGES, value) }
+''', '''    var isReaderSplitPagesEnabled: Boolean
+        get() = prefs.getBoolean(KEY_READER_SPLIT_PAGES, false)
+        set(value) = prefs.edit { putBoolean(KEY_READER_SPLIT_PAGES, value) }
+
+    @get:FloatRange(from = 0.0, to = 1.0)
+    var readerDoublePagesSensitivity: Float
+        get() = prefs.getSafeFloat(KEY_READER_DOUBLE_PAGES_SENSITIVITY, 0.5f)
+        set(@FloatRange(from = 0.0, to = 1.0) value) = prefs.edit {
+            putFloat(KEY_READER_DOUBLE_PAGES_SENSITIVITY, value)
+        }
+
+    var isPagesNumbersEnabled: Boolean
+        get() = prefs.getBoolean(KEY_PAGES_NUMBERS, false)
+        set(value) = prefs.edit { putBoolean(KEY_PAGES_NUMBERS, value) }
+''')
+rep(p, '''    var readerBackground: ReaderBackground
+        get() = prefs.getEnumValue(KEY_READER_BACKGROUND, ReaderBackground.AUTO)
+        set(value) = prefs.edit { putEnumValue(KEY_READER_BACKGROUND, value) }
+''', '''    var readerBackground: ReaderBackground
+        get() = prefs.getEnumValue(KEY_READER_BACKGROUND, ReaderBackground.AUTO)
+        set(value) = prefs.edit { putEnumValue(KEY_READER_BACKGROUND, value) }
+
+    var videoBackground: ReaderBackground
+        get() = prefs.getEnumValue(KEY_VIDEO_BACKGROUND, ReaderBackground.DEFAULT)
+        set(value) = prefs.edit { putEnumValue(KEY_VIDEO_BACKGROUND, value) }
+
+    @get:FloatRange(from = 0.3, to = 1.0)
+    var videoControlsAlpha: Float
+        get() = prefs.getSafeInt(KEY_VIDEO_CONTROLS_ALPHA, 90) / 100f
+        set(@FloatRange(from = 0.3, to = 1.0) value) = prefs.edit {
+            putInt(KEY_VIDEO_CONTROLS_ALPHA, (value * 100).toInt())
+        }
+
+    @get:FloatRange(from = 0.0, to = 1.0)
+    var videoGradientAlpha: Float
+        get() = prefs.getSafeInt(KEY_VIDEO_GRADIENT_ALPHA, 70) / 100f
+        set(@FloatRange(from = 0.0, to = 1.0) value) = prefs.edit {
+            putInt(KEY_VIDEO_GRADIENT_ALPHA, (value * 100).toInt())
+        }
+
+    val readerTranslationPaddleOfficialModelId: String
+        get() = readerTranslationRecModelId(null)
+
+    val readerTranslationPaddleDetModelId: String
+        get() = readerTranslationDetModelId(null)
+''')
+rep(p, '''        const val KEY_READER_DOUBLE_PAGES = "reader_double_pages"
+''', '''        const val KEY_READER_DOUBLE_PAGES = "reader_double_pages"
+        const val KEY_READER_DOUBLE_PAGES_SENSITIVITY = "reader_double_pages_sensitivity_2"
+        const val KEY_PAGES_NUMBERS = "pages_numbers"
+''')
+rep(p, '''        const val KEY_VIDEO_DECODER_MODE = "video_decoder_mode"
+''', '''        const val KEY_VIDEO_DECODER_MODE = "video_decoder_mode"
+        const val KEY_VIDEO_BACKGROUND = "video_background"
+        const val KEY_VIDEO_CONTROLS_ALPHA = "video_controls_alpha"
+        const val KEY_VIDEO_GRADIENT_ALPHA = "video_gradient_alpha"
+''')
+# SettingsSearchHelper and the reader options sheet name two strings the
+# merge dropped with the fork's values; restore them next to their kin.
+p = 'app/src/main/res/values/strings.xml'
+rep(p, '''    <string name="video_background">Playback background</string>
+''', '''    <string name="video_background">Playback background</string>
+    <string name="video_renderer_mode">Video renderer</string>
+''')
+rep(p, '''    <string name="show_pages_numbers">Numbered pages</string>
+''', '''    <string name="show_pages_numbers">Numbered pages</string>
+    <string name="two_page_scroll_sensitivity">Two-Page Scroll Sensitivity</string>
+''')
+# SourcesCatalogScreen arrived with the merge but its view model, filter
+# and item types did not, and nothing routes to it in 2.8.2 (unified
+# sources replaced it): dead screen, remove like the TvHomeScreen in §9.
+rm(K + 'settings/sources/catalog/SourcesCatalogScreen.kt')
+print('run6 fixes restored')
+
 
 print('2.8.2 leftovers removed')
