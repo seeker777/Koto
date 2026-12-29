@@ -103,4 +103,21 @@ assert 'VideoCandidate' not in rd(p)
 rep(K + 'download/ui/dialog/DownloadDialogViewModel.kt',
     '    private var videoCandidates: List<VideoCandidate> = emptyList()\n')
 
+# 7. NovelMarkingDao: the manga-only merge (fork predates 2.8.2) dropped the two
+# methods upstream ChapterSnapshot.kt rekeys novel markings through. Restore them
+# verbatim from upstream; the table/entity are still in the schema, and no novel
+# UI comes back with them.
+p = 'core-db/src/commonMain/kotlin/org/skepsun/kototoro/reader/novel/annotation/NovelMarkingDao.kt'
+rep(p, '''    @Insert
+    suspend fun insert(marking: NovelMarkingEntity): Long
+''', '''    @Query("SELECT * FROM novel_markings WHERE manga_id = :mangaId")
+    suspend fun findAll(mangaId: Long): List<NovelMarkingEntity>
+
+    @Query("UPDATE novel_markings SET chapter_id = :chapterId WHERE id = :id")
+    suspend fun updateChapterId(id: Long, chapterId: Long): Int
+
+    @Insert
+    suspend fun insert(marking: NovelMarkingEntity): Long
+''')
+
 print('2.8.2 leftovers removed')

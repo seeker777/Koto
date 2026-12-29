@@ -145,3 +145,11 @@ versionCode to 1287 so each r-script keeps its own anchor.
 - No gradle build run locally (no SDK, per task); compile risks above are
   grep-level only. Duplicate imports exist in 7 files (pre-existing upstream/
   merge, Kotlin warning not error).
+
+14. CI run 52456928975 compile fix: `NovelMarkingDao.findAll/updateChapterId`
+    unresolved in upstream `ChapterSnapshot.kt` — the manga-only merge (fork
+    predates 2.8.2) had dropped those two DAO methods. `r35_282_leftovers.py`
+    §7 restores them verbatim from upstream (table/entity already in schema;
+    no novel UI returns). After the fix `core-db/` is byte-identical to
+    upstream v2.8.2. All other DAO calls in ChapterSnapshot audited present.
+    Clean rerun chain18 exit 0 through r35. No r35 translation change.
